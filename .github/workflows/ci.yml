@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: lab
+          POSTGRES_PASSWORD: lab
+          POSTGRES_DB: llm_experiment_lab
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lab"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://lab:lab@localhost:5432/llm_experiment_lab
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --python 3.12
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Verify migrations apply
+        run: uv run alembic upgrade head
+
+      # The suite mocks every provider, so no API keys are needed here and
+      # no test may reach an external endpoint.
+      - name: Tests
+        run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+  # Builds the images *and* boots the full stack. Building alone would not
+  # catch a broken compose file, a failing migration on startup, or bad service
+  # wiring — which is exactly what someone cloning the repo hits first.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build images
+        run: docker compose build
+
+      - name: Start the stack
+        run: docker compose up -d
+
+      - name: Wait for the backend to become healthy
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/health > /dev/null; then
+              echo "backend healthy after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "backend never became healthy"
+          docker compose logs backend
+          exit 1
+
+      - name: Wait for the frontend to serve
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3000 > /dev/null; then
+              echo "frontend serving after ${i}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "frontend never served"
+          docker compose logs frontend
+          exit 1
+
+      # Proves migrations actually ran against Postgres, not just that the
+      # process started.
+      - name: Smoke test the API against Postgres
+        run: |
+          set -euo pipefail
+          curl -fsS -X POST http://localhost:8000/datasets \
+            -H 'Content-Type: application/json' \
+            -d '{"name":"ci","version":"v1","items":[{"input":"Invoice INV-1 total 10.00 EUR","expected_output":{"invoice_number":"INV-1","total":10.0}}]}' \
+            -o /tmp/dataset.json
+          DATASET_ID=$(python3 -c "import json;print(json.load(open('/tmp/dataset.json'))['id'])")
+          echo "created dataset $DATASET_ID"
+
+          curl -fsS -X POST http://localhost:8000/experiments \
+            -H 'Content-Type: application/json' \
+            -d "{\"name\":\"ci\",\"task_type\":\"extraction\",\"dataset_id\":\"$DATASET_ID\",\"configurations\":[{\"name\":\"c\",\"provider\":\"anthropic\",\"model\":\"claude-haiku-4-5\",\"prompt_template\":\"Extract: {input}\",\"output_format\":\"json\"}]}" \
+            -o /tmp/experiment.json
+          EXPERIMENT_ID=$(python3 -c "import json;print(json.load(open('/tmp/experiment.json'))['id'])")
+          echo "created experiment $EXPERIMENT_ID"
+
+          curl -fsS "http://localhost:8000/experiments/$EXPERIMENT_ID/results" > /dev/null
+          echo "results endpoint OK"
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
