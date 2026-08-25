@@ -1,0 +1,204 @@
+import asyncio
+import uuid
+
+from app.core.enums import (
+    EvaluatorType,
+    FailureCategory,
+    OutputFormat,
+    RunStatus,
+    TaskType,
+)
+from app.core.exceptions import ProviderError, ProviderTimeoutError, RateLimitError
+from app.models.dataset import DatasetItem
+from app.models.experiment import Configuration
+from app.models.run import Evaluation, ExperimentRun, Failure
+from app.services.evaluations.deterministic import (
+    EVALUATOR_VERSION,
+    EvalResult,
+    exact_match,
+    field_accuracy,
+)
+from app.services.evaluations.judge import LLMJudge
+from app.services.providers.base import GenerationParams, Message
+from app.services.providers.registry import ProviderRegistry, generate_with_retry
+
+# Below this the answer is treated as wrong rather than merely imperfect.
+JUDGE_FAILURE_THRESHOLD = 0.7
+
+
+def render_prompt(template: str, item: DatasetItem) -> str:
+    return template.replace("{input}", item.input)
+
+
+def deterministic_evaluator_for(task_type: TaskType) -> tuple[str, object]:
+    if task_type in (TaskType.EXTRACTION,):
+        return "field_accuracy", field_accuracy
+    return "exact_match", exact_match
+
+
+class ExperimentRunner:
+    def __init__(
+        self,
+        registry: ProviderRegistry,
+        judge: LLMJudge | None = None,
+        max_concurrency: int = 8,
+        max_retries: int = 3,
+    ) -> None:
+        self._registry = registry
+        self._judge = judge
+        self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._max_retries = max_retries
+
+    async def run_configuration(
+        self,
+        *,
+        experiment_id: uuid.UUID,
+        configuration: Configuration,
+        items: list[DatasetItem],
+        task_type: TaskType,
+        judge_provider: str | None = None,
+        judge_model: str | None = None,
+    ) -> list[ExperimentRun]:
+        tasks = [
+            self._run_case(
+                experiment_id=experiment_id,
+                configuration=configuration,
+                item=item,
+                task_type=task_type,
+                judge_provider=judge_provider,
+                judge_model=judge_model,
+            )
+            for item in items
+        ]
+        return list(await asyncio.gather(*tasks))
+
+    async def _run_case(
+        self,
+        *,
+        experiment_id: uuid.UUID,
+        configuration: Configuration,
+        item: DatasetItem,
+        task_type: TaskType,
+        judge_provider: str | None,
+        judge_model: str | None,
+    ) -> ExperimentRun:
+        async with self._semaphore:
+            run = ExperimentRun(
+                experiment_id=experiment_id,
+                configuration_id=configuration.id,
+                dataset_item_id=item.id,
+                status=RunStatus.SUCCESS,
+            )
+            prompt = render_prompt(configuration.prompt_template, item)
+            params = GenerationParams(
+                model=configuration.model,
+                max_tokens=configuration.max_tokens,
+                system=configuration.system_prompt,
+                json_mode=configuration.output_format == OutputFormat.JSON,
+                json_schema=configuration.output_schema,
+                temperature=configuration.temperature,
+                effort=configuration.effort,
+            )
+
+            try:
+                provider = self._registry.get(configuration.provider)
+                response, retries = await generate_with_retry(
+                    provider, [Message(role="user", content=prompt)], params, self._max_retries
+                )
+            except RateLimitError as exc:
+                return self._failed_run(run, RunStatus.RATE_LIMITED, str(exc))
+            except ProviderTimeoutError as exc:
+                return self._failed_run(run, RunStatus.TIMEOUT, str(exc))
+            except ProviderError as exc:
+                return self._failed_run(run, RunStatus.FAILED, str(exc))
+
+            run.retry_count = retries
+            run.raw_output = response.content
+            run.latency_ms = response.latency_ms
+            run.input_tokens = response.input_tokens
+            run.output_tokens = response.output_tokens
+            run.estimated_cost = response.estimated_cost
+            run.finish_reason = response.finish_reason
+
+            evaluator_name, evaluator_fn = deterministic_evaluator_for(task_type)
+            result: EvalResult = evaluator_fn(response.content, item.expected_output)  # type: ignore[operator]
+
+            if any(c is FailureCategory.INVALID_JSON for c, _ in result.failures):
+                run.status = RunStatus.INVALID_OUTPUT
+
+            run.evaluations.append(
+                Evaluation(
+                    evaluator_type=EvaluatorType.DETERMINISTIC,
+                    evaluator_name=evaluator_name,
+                    evaluator_version=EVALUATOR_VERSION,
+                    score=result.score,
+                    criteria=result.criteria,
+                    reason=result.reason,
+                )
+            )
+            for category, detail in result.failures:
+                run.failures.append(Failure(category=category, detail=detail[:4000]))
+
+            if self._judge and judge_provider and judge_model:
+                await self._add_judge_evaluation(
+                    run, configuration, item, judge_provider, judge_model
+                )
+            return run
+
+    async def _add_judge_evaluation(
+        self,
+        run: ExperimentRun,
+        configuration: Configuration,
+        item: DatasetItem,
+        judge_provider: str,
+        judge_model: str,
+    ) -> None:
+        assert self._judge is not None
+        try:
+            judged = await self._judge.evaluate(
+                task_input=item.input,
+                expected=item.expected_output,
+                actual=run.raw_output or "",
+                judge_provider=judge_provider,  # type: ignore[arg-type]
+                judge_model=judge_model,
+                generator_provider=configuration.provider,
+                generator_model=configuration.model,
+            )
+        except ProviderError as exc:
+            # A judge outage must not be scored as a generator failure.
+            run.evaluations.append(
+                Evaluation(
+                    evaluator_type=EvaluatorType.LLM_JUDGE,
+                    evaluator_name="llm_judge",
+                    evaluator_model=judge_model,
+                    score=0.0,
+                    criteria={"judge_error": str(exc)[:500]},
+                    reason="judge unavailable",
+                )
+            )
+            return
+
+        run.evaluations.append(
+            Evaluation(
+                evaluator_type=EvaluatorType.LLM_JUDGE,
+                evaluator_name="llm_judge",
+                evaluator_model=judge_model,
+                score=judged.score,
+                criteria=judged.criteria,
+                reason=judged.reason,
+            )
+        )
+        if judged.score < JUDGE_FAILURE_THRESHOLD:
+            run.failures.append(
+                Failure(
+                    category=FailureCategory.LOW_JUDGE_SCORE,
+                    detail=(judged.reason or f"judge score {judged.score:.2f}")[:4000],
+                )
+            )
+
+    @staticmethod
+    def _failed_run(run: ExperimentRun, status: RunStatus, error: str) -> ExperimentRun:
+        run.status = status
+        run.error = error[:4000]
+        run.failures.append(Failure(category=FailureCategory.API_ERROR, detail=error[:4000]))
+        return run
