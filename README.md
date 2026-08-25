@@ -1,0 +1,247 @@
+# LLM Experiment Lab
+
+A production-oriented experimentation platform for benchmarking and optimizing LLM
+applications across models, prompts, providers, quality, cost, and latency.
+
+Instead of manually testing prompts and models, you define an LLM task, provide an
+evaluation dataset and business constraints, and the platform determines which
+configuration gives the best trade-off — and shows the measurements that prove it.
+
+> **Status: MVP.** The core experiment pipeline works end to end. Auto-optimization,
+> adversarial test generation, and caching are deliberately out of scope for this
+> iteration (see [Roadmap](#roadmap)).
+
+## What it does
+
+```
+Create experiment → Load dataset → Run N configurations in parallel
+   → Evaluate (deterministic + LLM judge) → Aggregate metrics
+   → Check constraints → Recommend the best valid configuration
+```
+
+The recommendation is **deterministic**: constraints filter the candidates and the
+stated priority order ranks the survivors. An LLM never picks the winner.
+
+## Architecture
+
+```
+Next.js UI  →  FastAPI  →  Experiment Service
+                               ↓
+                     LangGraph Experiment Orchestrator
+                               ↓
+        Dataset Manager   Experiment Runner   Evaluation Engine
+                               ↓
+                        LLM Provider Layer
+                    (Anthropic / OpenAI / ...)
+                               ↓
+                          PostgreSQL
+```
+
+LangGraph nodes stay thin — each delegates to a service in `app/services`, so the
+graph reads as a description of the pipeline rather than a container for logic.
+
+| Layer | Location | Responsibility |
+|---|---|---|
+| API | `app/api/` | FastAPI routers, request validation |
+| Orchestration | `app/workflows/experiment_graph.py` | LangGraph state machine |
+| Execution | `app/services/experiments/runner.py` | Parallel run execution, retries |
+| Evaluation | `app/services/evaluations/` | Deterministic metrics + LLM judge |
+| Selection | `app/services/experiments/recommendation.py` | Constraint checks, ranking |
+| Providers | `app/services/providers/` | Vendor-agnostic LLM adapters |
+| Persistence | `app/models/` | SQLAlchemy ORM |
+
+## Quick start
+
+```bash
+cp .env.example .env   # then set ANTHROPIC_API_KEY
+```
+
+```bash
+docker compose up --build
+```
+
+The UI is at `http://localhost:3000` and the API at `http://localhost:8000`
+(docs at `/docs`). Migrations run automatically on startup.
+
+Run the end-to-end demo — creates the invoice benchmark, runs two prompt versions,
+and prints the comparison table plus the recommendation:
+
+```bash
+docker compose exec backend python scripts/seed_demo.py
+```
+
+## Local development
+
+```bash
+cd backend && uv sync
+```
+
+```bash
+uv run uvicorn app.main:app --reload
+```
+
+```bash
+uv run pytest
+```
+
+The test suite mocks every provider and never touches an external API, so it runs
+offline and in CI without keys.
+
+### Frontend
+
+```bash
+cd frontend && npm install && npm run dev
+```
+
+Four screens, wired to the API: experiment list (with best score), experiment
+creation, experiment detail (metrics, comparison, recommendation, failure
+analysis), and dataset upload. A running experiment polls until it settles.
+
+The configuration form adapts to the selected provider — Anthropic shows
+`effort`, OpenAI shows `temperature` — so the payload can never carry a knob the
+backend will reject.
+
+To develop the UI without provider keys, run the backend against SQLite and seed
+a finished experiment:
+
+```bash
+cd backend && DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run alembic upgrade head
+```
+
+```bash
+cd backend && DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run python scripts/seed_dev_data.py
+```
+
+That writes a two-configuration benchmark where one config misses the quality bar
+and one passes, with failures spanning several categories — enough to exercise
+every view. It is development tooling, not part of the product.
+
+## Provider abstraction
+
+Everything above the provider layer talks to one interface:
+
+```python
+class LLMProvider(Protocol):
+    name: ProviderName
+    async def generate(self, messages: list[Message], params: GenerationParams) -> LLMResponse: ...
+```
+
+Each adapter normalizes model name, token counts, latency, estimated cost, finish
+reason, and errors into a single `LLMResponse`. Adding a provider means writing one
+adapter — no changes to the runner, evaluators, or graph.
+
+### Pricing
+
+Cost is a first-class metric here, so a stale price table is a correctness problem.
+Prices come from a **vendored snapshot** of LiteLLM's community-maintained price
+map, refreshed on demand:
+
+```bash
+uv run python scripts/sync_pricing.py
+```
+
+The snapshot is committed rather than fetched at runtime, so cost calculation is
+deterministic, offline, and reproducible — an experiment's recorded cost must not
+depend on what a remote file happened to say that day. Review the diff before
+committing; a price change silently rewriting historical comparisons is exactly
+what this project exists to catch.
+
+Two consequences worth knowing:
+
+- Upstream tracks **effective** pricing, including time-limited promotional rates
+  (Sonnet 5 is currently at its intro rate, not list). Two runs of the same
+  configuration either side of a price change record different costs. That is
+  accurate, and it is why each run stores the cost computed at execution time
+  rather than recomputing on read.
+- An unpriced model estimates at `$0`, which would make it look infinitely cheap.
+  `is_priced()` exists so cost comparisons can guard against that.
+
+### Provider differences the layer hides
+
+The two supported SDKs diverge in ways that matter for a benchmarking tool:
+
+| | Anthropic | OpenAI |
+|---|---|---|
+| Sampling knob | none — `temperature` was **removed** from the API | `temperature` |
+| Reasoning knob | `effort` (`low`…`max`) | n/a |
+| Structured output | `json_schema` only (schema required) | `json_object` or `json_schema` |
+
+Because a silently-ignored knob would make two configurations look identical and
+quietly invalidate a comparison, configuration validation **rejects** a knob the
+target provider does not support rather than dropping it.
+
+## Evaluation
+
+**Deterministic evaluators** run first and carry the primary score: exact match,
+field-level extraction accuracy, JSON validity, and schema conformance.
+
+**LLM-as-a-judge** handles subjective criteria (correctness, relevance,
+completeness) and returns a structured `{score, criteria, reason}`.
+
+**Evaluator independence is enforced in code**, not by convention: the judge must
+differ from the configuration under test, preferring a different provider entirely.
+A model is never allowed to grade its own output. Every score records which
+evaluator and which judge model produced it.
+
+## Reproducibility
+
+Configurations are **locked** the moment an experiment starts running. Each run
+records the provider, model, prompt version, generation parameters, dataset item,
+evaluator, evaluator version, token counts, cost, latency, retry count, and
+timestamp — enough to reconstruct exactly how any number was produced.
+
+## Error handling
+
+Failures are recorded, never hidden. Runs terminate in one of:
+
+`SUCCESS` · `FAILED` · `TIMEOUT` · `RATE_LIMITED` · `INVALID_OUTPUT`
+
+Rate limits and timeouts retry with exponential backoff and jitter; a malformed
+request (4xx) does not retry, since it will never succeed. A configuration that
+errors on every case scores zero rather than being excluded from the comparison —
+otherwise an unreliable configuration would look flawless.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/datasets` | Create a dataset from JSON |
+| `POST` | `/datasets/upload` | Upload a JSONL dataset |
+| `GET` | `/datasets/{id}` | Fetch a dataset with items |
+| `POST` | `/experiments` | Create an experiment with configurations |
+| `GET` | `/experiments` | List experiments |
+| `POST` | `/experiments/{id}/run` | Start a run (returns `202`, executes in background) |
+| `GET` | `/experiments/{id}/runs` | Per-case run records |
+| `GET` | `/experiments/{id}/results` | Aggregated metrics + recommendation |
+| `GET` | `/experiments/{id}/failures` | Failed cases with expected vs. actual |
+
+## Metrics
+
+- **Quality** — primary task metric, failure rate, schema validity
+- **Performance** — average, p50, and p95 latency
+- **Cost** — input/output tokens, cost per request, total experiment cost
+- **Reliability** — API failures, retries, timeouts, malformed outputs
+
+## Testing
+
+```bash
+uv run pytest              # everything
+uv run pytest tests/unit   # pure logic: metrics, cost, evaluators, ranking
+```
+
+Provider adapters are tested against injected `httpx2.MockTransport` fakes (both
+SDKs run on `httpx2`, so `respx` cannot intercept them). Workflow tests exercise the
+whole graph against fake providers and assert on persisted rows.
+
+## Roadmap
+
+**Phase 2** — adversarial test generation, LLM failure clustering, prompt-version
+management, response caching, Pareto frontier visualization, provider fallback.
+
+**Phase 3** — auto-optimization agent (propose prompt → evaluate → accept/reject with
+regression guards), model routing, CI integration that fails a build on quality
+regression.
+
+## License
+
+MIT
