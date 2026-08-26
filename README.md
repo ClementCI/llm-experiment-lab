@@ -60,11 +60,7 @@ cp .env.example .env   # then set ANTHROPIC_API_KEY
 docker compose up --build
 ```
 
-That starts three services — `db`, `backend`, `frontend`. Two are built from the
-Dockerfiles in this repo; `db` uses the stock `postgres:16-alpine` image, so
-there is nothing to build for it. Migrations are applied on backend startup, then
-the UI is served at `http://localhost:3000` and the API at `http://localhost:8000`
-(docs at `/docs`).
+That builds both images, starts Postgres, applies migrations, and serves the UI at http://localhost:3000 and the API at http://localhost:8000 (docs at /docs).
 
 Compose reads `.env` from the repo root, so `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`
 are picked up automatically. `DATABASE_URL` in `.env` is ignored here — compose
