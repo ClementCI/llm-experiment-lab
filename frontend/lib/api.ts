@@ -6,7 +6,29 @@ import type {
   Failure,
 } from "./types";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const PUBLIC_API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+/**
+ * The API base for the context this code is running in.
+ *
+ * These are genuinely different addresses under Docker. Server Components fetch
+ * from inside the frontend container, where `localhost` is that container and
+ * the backend is reachable only by its compose service name. The browser is not
+ * on the compose network and can only use the published host port.
+ *
+ * NEXT_PUBLIC_API_URL is inlined into the client bundle at build time, so it has
+ * to be the browser's address. INTERNAL_API_URL is read at runtime on the server
+ * and defaults to the public one, which is correct outside Docker where both
+ * contexts share an address.
+ */
+export function apiBase(): string {
+  if (typeof window === "undefined") {
+    return process.env.INTERNAL_API_URL ?? PUBLIC_API_URL;
+  }
+  return PUBLIC_API_URL;
+}
+
+export const API_URL = PUBLIC_API_URL;
 
 export class ApiError extends Error {
   constructor(
@@ -19,16 +41,20 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const base = apiBase();
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, {
+    response = await fetch(`${base}${path}`, {
       ...init,
       headers: { "Content-Type": "application/json", ...init?.headers },
       cache: "no-store",
     });
   } catch (cause) {
+    // Name the context: "cannot reach localhost:8000" is baffling when the
+    // backend is plainly up, and the reason is that this ran server-side.
+    const context = typeof window === "undefined" ? "server-side" : "browser";
     throw new ApiError(
-      `Cannot reach the API at ${API_URL}. Is the backend running?`,
+      `Cannot reach the API at ${base} (${context}). Is the backend running?`,
       0,
     );
   }

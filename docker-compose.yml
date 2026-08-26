@@ -44,13 +44,20 @@ services:
     build:
       context: ./frontend
       args:
-        # Baked into the client bundle, so it must be the URL the *browser*
-        # uses — not the in-network service name.
+        # Baked into the client bundle at build time, so it must be the address
+        # the *browser* uses. The browser is not on the compose network, so this
+        # is the published host port and never the service name.
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    environment:
+      # Read at runtime by Server Components, which fetch from inside this
+      # container. Here `localhost` would be the frontend itself, so they must
+      # go through the compose network to reach the backend.
+      INTERNAL_API_URL: http://backend:8000
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:

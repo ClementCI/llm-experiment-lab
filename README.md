@@ -66,6 +66,19 @@ Compose reads `.env` from the repo root, so `OPENAI_API_KEY` / `ANTHROPIC_API_KE
 are picked up automatically. `DATABASE_URL` in `.env` is ignored here — compose
 sets it to the Postgres service explicitly.
 
+The frontend needs **two** API addresses, because it fetches from two places:
+
+| Variable | Used by | Value under compose |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | the browser | `http://localhost:8000` |
+| `INTERNAL_API_URL` | Server Components | `http://backend:8000` |
+
+Server Components run inside the frontend container, where `localhost` is that
+container rather than the backend. The browser is not on the compose network and
+can only use the published host port. Compose sets both; outside Docker
+`INTERNAL_API_URL` is unset and both contexts share one address. Deploying the
+two services separately means setting both.
+
 The app starts **empty**. To populate it, run the end-to-end demo, which creates
 the invoice benchmark, runs two prompt versions, and prints the comparison table
 and recommendation:
