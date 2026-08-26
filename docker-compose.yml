@@ -26,6 +26,12 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
       - "8000:8000"
+    volumes:
+      # The benchmark dataset lives at the repo root, outside this service's
+      # build context, so it is not in the image. seed_demo.py resolves it
+      # relative to the repo root, which is /datasets once mounted here.
+      # Read-only: the demo reads it, nothing should write it.
+      - ./datasets:/datasets:ro
     depends_on:
       db:
         condition: service_healthy

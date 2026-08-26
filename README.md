@@ -60,14 +60,31 @@ cp .env.example .env   # then set ANTHROPIC_API_KEY
 docker compose up --build
 ```
 
-The UI is at `http://localhost:3000` and the API at `http://localhost:8000`
-(docs at `/docs`). Migrations run automatically on startup.
+That builds both images, starts Postgres, applies migrations, and serves the UI at
+`http://localhost:3000` and the API at `http://localhost:8000` (docs at `/docs`).
 
-Run the end-to-end demo — creates the invoice benchmark, runs two prompt versions,
-and prints the comparison table plus the recommendation:
+Compose reads `.env` from the repo root, so `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`
+are picked up automatically. `DATABASE_URL` in `.env` is ignored here — compose
+sets it to the Postgres service explicitly.
+
+The app starts **empty**. To populate it, run the end-to-end demo, which creates
+the invoice benchmark, runs two prompt versions, and prints the comparison table
+and recommendation:
 
 ```bash
 docker compose exec backend python scripts/seed_demo.py
+```
+
+With a provider key configured that makes real API calls. Without one it runs
+offline against the deterministic mock — the full pipeline either way.
+
+Then reload `http://localhost:3000` to see the experiment, its per-configuration
+metrics, failure analysis, and the recommendation.
+
+To stop, and to discard the Postgres volume:
+
+```bash
+docker compose down -v
 ```
 
 ## Local development
