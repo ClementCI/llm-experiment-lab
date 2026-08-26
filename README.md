@@ -229,11 +229,55 @@ uv run pytest              # everything
 uv run pytest tests/unit   # pure logic: metrics, cost, evaluators, ranking
 ```
 
+**No test can reach the network.** An autouse fixture blocks outbound sockets and
+fails loudly on any attempt, so the suite runs offline and in CI without keys, and
+a stray real client can never quietly bill an API or turn CI red because a vendor
+is down. Dedicated tests assert the guard actually fires — a fixture that never
+triggers looks identical to one that is not installed.
+
 Provider adapters are tested against injected `httpx2.MockTransport` fakes (both
 SDKs run on `httpx2`, so `respx` cannot intercept them). Workflow tests exercise the
 whole graph against fake providers and assert on persisted rows.
 
+### Running against Postgres
+
+Tests default to in-memory SQLite. Point them at Postgres with:
+
+```bash
+TEST_DATABASE_URL=postgresql+asyncpg://lab:lab@localhost:5432/llm_experiment_lab uv run pytest -q
+```
+
+CI runs the suite **twice, once per engine**. SQLite is what every developer gets
+locally; Postgres is what production runs. Testing only one lets the other rot, and
+they genuinely differ — timezone handling (`timestamptz` versus naive), `VARCHAR`
+length enforcement, and UUID storage all behave differently.
+
+The variable is deliberately **not** `DATABASE_URL`: these fixtures drop and
+recreate every table, and `DATABASE_URL` routinely points at a real development
+database. A safety rail additionally refuses any non-local host, because a typo
+there is unrecoverable.
+
 ## Roadmap
+
+**Next — more providers, including local models.** The provider abstraction exists
+precisely so this is additive, and it is the most direct way to prove that claim:
+
+- **Google Gemini** and **Groq** as native adapters.
+- **Local inference** via **Ollama**, **vLLM**, **LM Studio**, or **llama.cpp**.
+  These mostly expose OpenAI-compatible endpoints, so the work is largely making
+  `base_url` configurable on `OpenAIProvider` and registering the endpoint as a
+  distinct provider — not writing a new adapter per runtime.
+- **Any OpenAI-compatible gateway** (OpenRouter, Together, Fireworks, Azure
+  OpenAI) falls out of the same change.
+
+Local models are a genuinely interesting case for this platform rather than just
+another integration. Their marginal API cost is zero, which makes the quality/cost
+axis behave differently: a self-hosted 8B model that scores 91% at no per-request
+cost may beat a hosted model at 96% once a cost constraint is real. Benchmarking
+that trade-off honestly — against the same dataset, evaluators, and constraints —
+is exactly the question the lab is built to answer. It also needs care: `$0` per
+request is not free, so cost accounting should eventually model amortised compute
+rather than reporting zero.
 
 **Phase 2** — adversarial test generation, LLM failure clustering, prompt-version
 management, response caching, Pareto frontier visualization, provider fallback.
