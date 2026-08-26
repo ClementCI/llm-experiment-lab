@@ -7,6 +7,12 @@ from app.core.enums import FailureCategory
 
 EVALUATOR_VERSION = "v1"
 
+# Evaluators eligible to be an experiment's headline score. Everything else —
+# schema validity, the LLM judge — is diagnostic. Naming them explicitly means
+# adding a secondary evaluator cannot silently promote itself to the primary
+# metric just because evaluation rows loaded in a different order.
+PRIMARY_EVALUATORS = frozenset({"exact_match", "field_accuracy"})
+
 
 @dataclass
 class EvalResult:

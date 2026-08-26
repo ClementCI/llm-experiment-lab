@@ -17,6 +17,7 @@ from app.services.evaluations.deterministic import (
     EvalResult,
     exact_match,
     field_accuracy,
+    schema_validity,
 )
 from app.services.evaluations.judge import LLMJudge
 from app.services.providers.base import GenerationParams, Message
@@ -123,7 +124,8 @@ class ExperimentRunner:
             evaluator_name, evaluator_fn = deterministic_evaluator_for(task_type)
             result: EvalResult = evaluator_fn(response.content, item.expected_output)  # type: ignore[operator]
 
-            if any(c is FailureCategory.INVALID_JSON for c, _ in result.failures):
+            unparseable = any(c is FailureCategory.INVALID_JSON for c, _ in result.failures)
+            if unparseable:
                 run.status = RunStatus.INVALID_OUTPUT
 
             run.evaluations.append(
@@ -139,11 +141,47 @@ class ExperimentRunner:
             for category, detail in result.failures:
                 run.failures.append(Failure(category=category, detail=detail[:4000]))
 
+            if configuration.output_schema:
+                self._add_schema_evaluation(
+                    run, response.content, configuration.output_schema, unparseable
+                )
+
             if self._judge and judge_provider and judge_model:
                 await self._add_judge_evaluation(
                     run, configuration, item, judge_provider, judge_model
                 )
             return run
+
+    @staticmethod
+    def _add_schema_evaluation(
+        run: ExperimentRun,
+        content: str,
+        schema: dict,
+        unparseable: bool,
+    ) -> None:
+        """Score conformance to the configuration's declared output schema.
+
+        Diagnostic rather than primary: field accuracy answers "is it right",
+        this answers "is it the shape we asked for". A model can produce a
+        perfectly valid document with every value wrong, and the reverse.
+        """
+        result = schema_validity(content, schema)
+        run.evaluations.append(
+            Evaluation(
+                evaluator_type=EvaluatorType.DETERMINISTIC,
+                evaluator_name="schema_validity",
+                evaluator_version=EVALUATOR_VERSION,
+                score=result.score,
+                criteria=result.criteria,
+                reason=result.reason,
+            )
+        )
+        if unparseable:
+            # The primary evaluator already recorded the parse failure; adding
+            # it again would double-count one problem in the failure breakdown.
+            return
+        for category, detail in result.failures:
+            run.failures.append(Failure(category=category, detail=detail[:4000]))
 
     async def _add_judge_evaluation(
         self,

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from app.core.enums import RunStatus
 from app.models.run import ExperimentRun
+from app.services.evaluations.deterministic import PRIMARY_EVALUATORS
 
 
 @dataclass
@@ -46,9 +47,14 @@ def aggregate_configuration(
     # crashes on half the dataset is not a high-quality config.
     scores: list[float] = []
     for run in runs:
-        primary = next((e for e in run.evaluations if e.evaluator_name != "llm_judge"), None)
-        chosen = primary or (run.evaluations[0] if run.evaluations else None)
-        scores.append(chosen.score if chosen else 0.0)
+        # Select by name, not by position: a run carries several evaluations and
+        # the database gives no ordering guarantee, so "the first non-judge one"
+        # would be a coin flip once a second deterministic evaluator exists.
+        primary = next((e for e in run.evaluations if e.evaluator_name in PRIMARY_EVALUATORS), None)
+        if primary is None:
+            # Nothing deterministic scored this run; fall back to whatever did.
+            primary = run.evaluations[0] if run.evaluations else None
+        scores.append(primary.score if primary else 0.0)
 
     failure_categories = Counter(f.category.value for r in runs for f in r.failures)
 

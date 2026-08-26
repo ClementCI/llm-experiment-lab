@@ -26,9 +26,28 @@ interface ConfigDraft {
   system_prompt: string;
   prompt_template: string;
   output_format: "text" | "json";
+  output_schema: string;
   temperature: string;
   effort: string;
 }
+
+// Matches DEFAULT_TEMPLATE, which extracts invoices. Prefilled because JSON
+// mode without a schema is the weak version: the model is asked for JSON rather
+// than constrained to it, and no field is guaranteed to exist.
+const DEFAULT_SCHEMA = JSON.stringify(
+  {
+    type: "object",
+    properties: {
+      invoice_number: { type: "string" },
+      total: { type: "number" },
+      currency: { type: "string" },
+    },
+    required: ["invoice_number", "total", "currency"],
+    additionalProperties: false,
+  },
+  null,
+  2,
+);
 
 let nextKey = 2;
 
@@ -41,6 +60,7 @@ const blankConfig = (index: number): ConfigDraft => ({
   system_prompt: "",
   prompt_template: DEFAULT_TEMPLATE,
   output_format: "json",
+  output_schema: DEFAULT_SCHEMA,
   temperature: "0",
   effort: "",
 });
@@ -84,8 +104,34 @@ export function NewExperimentForm({
       effort: "",
     });
 
+  /** Parses each config's schema, reporting which config is malformed. */
+  const parseSchemas = (): { schemas: Map<number, unknown>; error: string | null } => {
+    const schemas = new Map<number, unknown>();
+    for (const [index, c] of configs.entries()) {
+      if (c.output_format !== "json" || !c.output_schema.trim()) continue;
+      try {
+        schemas.set(c.key, JSON.parse(c.output_schema));
+      } catch {
+        return {
+          schemas,
+          error: `Configuration ${index + 1} ("${c.name}"): output schema is not valid JSON.`,
+        };
+      }
+    }
+    return { schemas, error: null };
+  };
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+
+    // Catch malformed JSON here rather than sending a string the API will
+    // reject with a less specific message.
+    const { schemas, error: schemaError } = parseSchemas();
+    if (schemaError) {
+      setError(schemaError);
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -112,6 +158,7 @@ export function NewExperimentForm({
         system_prompt: c.system_prompt || null,
         prompt_template: c.prompt_template,
         output_format: c.output_format,
+        output_schema: schemas.get(c.key) ?? null,
         ...(c.provider === "anthropic"
           ? c.effort
             ? { effort: c.effort }
@@ -400,7 +447,7 @@ export function NewExperimentForm({
               />
             </div>
 
-            <div className="field" style={{ marginBottom: 0 }}>
+            <div className="field">
               <label>Prompt template</label>
               <textarea
                 value={config.prompt_template}
@@ -415,6 +462,27 @@ export function NewExperimentForm({
                 dataset item.
               </div>
             </div>
+
+            {config.output_format === "json" && (
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Output schema</label>
+                <textarea
+                  value={config.output_schema}
+                  onChange={(e) =>
+                    update(config.key, { output_schema: e.target.value })
+                  }
+                  rows={8}
+                  spellCheck={false}
+                  placeholder="Leave empty to request JSON without constraining it"
+                />
+                <div className="hint">
+                  With a schema, the provider <strong>enforces</strong> the shape
+                  and it is scored by the <code>schema_validity</code> evaluator.
+                  Without one you only get valid JSON syntax — no guarantee any
+                  field exists or has the right type.
+                </div>
+              </div>
+            )}
           </div>
         ))}
       </div>

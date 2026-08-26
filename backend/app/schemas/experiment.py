@@ -46,6 +46,24 @@ class ConfigurationCreate(BaseModel):
             raise ValueError("prompt_template must contain the '{input}' placeholder")
         return value
 
+    @field_validator("output_schema")
+    @classmethod
+    def valid_json_schema(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Reject a malformed schema now rather than on every run.
+
+        Providers enforce it server-side, so a bad schema would otherwise fail
+        the whole dataset one 400 at a time with a vendor-specific message.
+        """
+        if value is None:
+            return value
+        import jsonschema
+
+        try:
+            jsonschema.Draft202012Validator.check_schema(value)
+        except jsonschema.SchemaError as exc:
+            raise ValueError(f"output_schema is not a valid JSON Schema: {exc.message}") from exc
+        return value
+
     @field_validator("effort")
     @classmethod
     def known_effort(cls, value: str | None) -> str | None:
@@ -85,6 +103,7 @@ class ConfigurationOut(BaseModel):
     system_prompt: str | None
     prompt_template: str
     output_format: OutputFormat
+    output_schema: dict[str, Any] | None
     locked: bool
     created_at: datetime
 

@@ -199,6 +199,18 @@ export default async function ExperimentDetailPage({
                   <span className="pill">temp {config.temperature}</span>
                 )}
                 <span className="pill">{config.output_format}</span>
+                {config.output_format === "json" && (
+                  <span
+                    className={config.output_schema ? "tag-ok" : "tag-bad"}
+                    title={
+                      config.output_schema
+                        ? "Structured output enforced by the provider"
+                        : "JSON requested but not constrained — no field is guaranteed"
+                    }
+                  >
+                    {config.output_schema ? "schema enforced" : "no schema"}
+                  </span>
+                )}
               </div>
               {config.locked && (
                 <span className="faint" title="Frozen for reproducibility">

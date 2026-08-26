@@ -23,6 +23,7 @@ export interface Configuration {
   system_prompt: string | null;
   prompt_template: string;
   output_format: OutputFormat;
+  output_schema: Record<string, unknown> | null;
   locked: boolean;
   created_at: string;
 }
