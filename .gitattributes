@@ -1,0 +1,18 @@
+# Normalise line endings so the repository always stores LF, regardless of the
+# platform a contributor is on. Without this, editing from Windows and Linux
+# (or CI, or a container) produces whole-file diffs that are pure line-ending
+# churn and bury the real change.
+* text=auto eol=lf
+
+# Shell scripts and Dockerfiles must keep LF even when checked out on Windows:
+# CRLF breaks the shebang line and `sh -c` inside a Linux container.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.dockerignore text eol=lf
+
+# Lockfiles are generated; collapse them in diffs and reviews.
+uv.lock linguist-generated=true
+package-lock.json linguist-generated=true
+
+# Vendored pricing snapshot is data, not authored source.
+backend/app/services/providers/model_prices.json linguist-generated=true
