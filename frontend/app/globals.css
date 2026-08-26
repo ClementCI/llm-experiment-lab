@@ -1,43 +1,32 @@
+/* Committed dark theme: the lab is a long-session tool, and a single palette
+   keeps the status and metric colours calibrated against one background rather
+   than needing two sets that both have to work. */
 :root {
-  --bg: #fbfbfd;
-  --surface: #ffffff;
-  --surface-2: #f4f4f7;
-  --border: #e2e2e8;
-  --border-strong: #cfcfd8;
-  --text: #16161d;
-  --text-dim: #61616e;
-  --text-faint: #8a8a99;
-  --accent: #4f46e5;
-  --accent-soft: #eef2ff;
-  --ok: #197f4d;
-  --ok-soft: #e7f6ee;
-  --warn: #9a6200;
-  --warn-soft: #fdf3e2;
-  --bad: #b3261e;
-  --bad-soft: #fdeceb;
+  color-scheme: dark; /* renders inputs, selects and scrollbars dark too */
+
+  --bg: #0e0e12;
+  --surface: #16161c;
+  --surface-2: #1e1e26;
+  --border: #2a2a34;
+  --border-strong: #3a3a46;
+  --text: #ececf2;
+  --text-dim: #a0a0b0;
+  /* Clears 4.5:1 on every surface it appears on, including --surface-2.
+     It is used at 13px, which is not "large text", so AA-large is not enough. */
+  --text-faint: #858594;
+  --accent: #8b85f5;
+  --accent-soft: #211f3d;
+  /* The accent is light on dark, so its foreground must be dark — white text
+     on it would sit around 2.5:1. */
+  --accent-fg: #12101d;
+  --ok: #5cd196;
+  --ok-soft: #13291f;
+  --warn: #e0aa5a;
+  --warn-soft: #2b2113;
+  --bad: #f08a83;
+  --bad-soft: #2e1615;
   --radius: 10px;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0e0e12;
-    --surface: #16161c;
-    --surface-2: #1e1e26;
-    --border: #2a2a34;
-    --border-strong: #3a3a46;
-    --text: #ececf2;
-    --text-dim: #a0a0b0;
-    --text-faint: #71717f;
-    --accent: #8b85f5;
-    --accent-soft: #211f3d;
-    --ok: #5cd196;
-    --ok-soft: #13291f;
-    --warn: #e0aa5a;
-    --warn-soft: #2b2113;
-    --bad: #f08a83;
-    --bad-soft: #2e1615;
-  }
 }
 
 * {
@@ -337,7 +326,8 @@ tr.winner {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
+  font-weight: 560;
 }
 
 .btn.primary:hover:not(:disabled) {
