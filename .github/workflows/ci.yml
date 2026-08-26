@@ -49,9 +49,22 @@ jobs:
       - name: Verify migrations apply
         run: uv run alembic upgrade head
 
-      # The suite mocks every provider, so no API keys are needed here and
-      # no test may reach an external endpoint.
-      - name: Tests
+      # The suite mocks every provider, so no API keys are needed here and no
+      # test may reach an external endpoint — an autouse fixture blocks
+      # outbound sockets and fails loudly on any attempt.
+      #
+      # It runs twice, once per engine. SQLite is what every developer gets
+      # locally, Postgres is what production runs; testing only one lets the
+      # other rot. They genuinely differ — timezone handling, VARCHAR length
+      # enforcement and UUID storage all behave differently.
+      - name: Tests (SQLite)
+        run: uv run pytest -q
+
+      - name: Tests (Postgres)
+        env:
+          # Deliberately not DATABASE_URL: the fixtures drop every table, and
+          # DATABASE_URL routinely points at a real development database.
+          TEST_DATABASE_URL: postgresql+asyncpg://lab:lab@localhost:5432/llm_experiment_lab
         run: uv run pytest -q
 
   frontend:

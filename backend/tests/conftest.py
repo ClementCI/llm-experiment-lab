@@ -1,17 +1,32 @@
+import os
 import socket
 import uuid
 from collections.abc import AsyncIterator
+from urllib.parse import urlparse
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.enums import ProviderName
 from app.db.base import Base
 from app.db.session import get_session
 from app.main import app
 from app.services.providers.base import GenerationParams, LLMResponse, Message
+
+SQLITE_MEMORY = "sqlite+aiosqlite:///:memory:"
+
+# Deliberately *not* DATABASE_URL. These fixtures drop and recreate every table,
+# and DATABASE_URL routinely points at a real development database — reusing it
+# would wipe it the first time someone ran the suite. CI sets this explicitly to
+# its Postgres service so the same tests run on the engine production uses.
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL") or SQLITE_MEMORY
+
+# Hosts a throwaway test database may live on. Anything else is refused rather
+# than dropped, since a typo here is unrecoverable.
+_LOCAL_DB_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "db", "postgres"})
 
 # Loopback stays open: asyncio's event loop uses a local socketpair internally,
 # and blocking it would break the test runner rather than any provider call.
@@ -86,12 +101,39 @@ class FakeProvider:
         )
 
 
+def _assert_safe_to_drop(url: str) -> None:
+    """Refuse to run destructive fixtures against a non-local database."""
+    if url.startswith("sqlite"):
+        return
+    host = (urlparse(url).hostname or "").lower()
+    if host not in _LOCAL_DB_HOSTS:
+        raise RuntimeError(
+            f"TEST_DATABASE_URL points at host {host!r}. These fixtures drop every "
+            "table, so only local throwaway databases are allowed."
+        )
+
+
+def _engine_kwargs(url: str) -> dict:
+    if url.startswith("sqlite"):
+        # SQLite in-memory relies on the default StaticPool: swapping it out
+        # would give every connection its own empty database.
+        return {}
+    # asyncpg connections are bound to the event loop that opened them, and the
+    # loop is per-test. NullPool guarantees no connection outlives its loop.
+    return {"poolclass": NullPool}
+
+
 @pytest_asyncio.fixture
 async def engine():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    _assert_safe_to_drop(TEST_DATABASE_URL)
+    engine = create_async_engine(TEST_DATABASE_URL, **_engine_kwargs(TEST_DATABASE_URL))
     async with engine.begin() as conn:
+        # Drop first so a previous crashed run cannot leak state into this one.
+        await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     yield engine
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
     await engine.dispose()
 
 
