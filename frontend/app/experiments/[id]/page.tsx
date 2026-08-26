@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { dateTime, pct, seconds, titleCase, usd } from "@/lib/format";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ClassificationReport } from "@/components/ClassificationReport";
 import { ComparisonTable } from "@/components/ComparisonTable";
 import { FailureAnalysis } from "@/components/FailureAnalysis";
 import { RunControl } from "@/components/RunControl";
@@ -173,6 +174,8 @@ export default async function ExperimentDetailPage({
           />
         </div>
       )}
+
+      <ClassificationReport metrics={metrics} />
 
       <div className="section">
         <h2>Failure analysis</h2>

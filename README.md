@@ -212,11 +212,42 @@ target provider does not support rather than dropping it.
 
 ## Evaluation
 
-**Deterministic evaluators** run first and carry the primary score: exact match,
-field-level extraction accuracy, JSON validity, and schema conformance.
+Each task type is scored by metrics suited to it, rather than everything falling
+through to exact match — which scores a correct paraphrase as zero.
 
-**LLM-as-a-judge** handles subjective criteria (correctness, relevance,
-completeness) and returns a structured `{score, criteria, reason}`.
+| Task type | Deterministic evaluator | Primary metric |
+|---|---|---|
+| Extraction | field-level accuracy, JSON validity, schema conformance | deterministic |
+| Classification | accuracy, plus per-class precision/recall/F1 and a confusion matrix | deterministic |
+| Generation | ROUGE-1/2/L, BLEU, token-F1 | **LLM judge** |
+| Question answering | answer token-F1, groundedness, citation F1 | **LLM judge** |
+
+**Generation and QA are headlined by the judge on purpose.** Lexical overlap
+cannot tell a correct paraphrase from a wrong answer, so letting it decide those
+task types would report confident nonsense. The overlap metrics still run
+alongside — they are cheap, reproducible, and catch a configuration that has
+collapsed (empty output, echoed prompt, wrong language) without waiting on a
+judge. Every configuration reports which evaluator produced its score.
+
+**Classification metrics are corpus-level.** Per case a classifier is simply
+right or wrong; precision, recall and F1 need every prediction at once, so they
+are computed during aggregation. Accuracy alone says how often a configuration
+is right — the confusion matrix says *which classes it confuses*, which is
+usually the part you can act on.
+
+**Groundedness is lexical**, not entailment: it asks whether the answer's content
+words appear in the supplied context, with stopwords excluded. That catches a
+fabricated answer but also penalises a heavy paraphrase, so it is reported as a
+separate signal rather than folded into correctness.
+
+**LLM-as-a-judge** criteria adapt to the task — QA is judged on groundedness,
+generation on clarity, classification on correctness alone — and it returns a
+structured `{score, criteria, reason}`.
+
+The lexical metrics are implemented in-repo rather than pulled from a library:
+the definitions are short, standard packages disagree with each other on
+tokenisation and smoothing, and an evaluation platform should be able to say
+exactly what its numbers mean.
 
 **Evaluator independence is enforced in code**, not by convention: the judge must
 differ from the configuration under test, preferring a different provider entirely.
@@ -299,25 +330,21 @@ there is unrecoverable.
 
 ## Roadmap
 
-**Next — richer evaluation metrics, especially for generated text.** The
-deterministic evaluators cover extraction and classification well, but only
-`extraction` currently gets a purpose-built metric. Classification, generation
-and question answering all fall through to `exact_match`, which is close to
-useless for free-form text: a paraphrase that is entirely correct scores zero.
+**Next — evaluation gaps that remain.**
 
-Planned:
-
-- **Generation** — semantic similarity, ROUGE/BLEU where a reference exists, and
-  promoting the LLM judge to the primary metric for these task types rather than
-  leaving it as a secondary signal.
-- **Classification** — precision, recall and F1 per class, plus a confusion
-  matrix. Accuracy alone hides which classes a configuration confuses, which is
-  usually the thing worth fixing.
-- **Question answering** — groundedness and citation correctness against the
-  supplied context, to separate "right answer" from "right answer for the right
-  reason".
-- **Cost accounting** — judge calls are recorded but not yet added to a run's
-  cost, so a cheap generator paired with an expensive judge currently under-reports.
+- **Semantic similarity via embeddings.** The judge covers semantics today;
+  embedding cosine would add a cheap deterministic signal that recognises a
+  paraphrase, which no lexical metric can. Deferred because Anthropic has no
+  embeddings endpoint, so it would be OpenAI-only and would put a network call
+  inside an evaluator.
+- **Cost accounting for judge calls.** They are recorded per evaluation but not
+  added to a run's cost, so a cheap generator paired with an expensive judge
+  under-reports. On one measured run the judge cost roughly 40x the generation.
+- **Corpus-level BLEU.** Sentence BLEU averaged across a dataset is what is
+  reported; that is a different statistic from corpus BLEU and will not match
+  tools that quote it.
+- **Entailment-based groundedness.** The lexical measure penalises a correct
+  heavy paraphrase; a natural-language-inference check would not.
 
 **Next — more providers, including local models.** The provider abstraction exists
 precisely so this is additive, and it is the most direct way to prove that claim:

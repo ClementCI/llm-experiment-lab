@@ -140,9 +140,11 @@ class MockProvider:
         elif params.json_mode:
             content = json.dumps(naive_extract(prompt))
         else:
-            # Longest capitalised token: a crude stand-in for a label, enough to
-            # exercise exact-match scoring without pretending to be a model.
-            tokens = re.findall(r"\b[A-Z]{3,}\b", prompt)
+            # Longest word in the prompt. Genuinely derived from the input and
+            # deterministic, so classification and generation scoring have real
+            # predictions to work with — and it is reliably wrong in an
+            # interesting way, which is what makes it useful as a baseline.
+            tokens = re.findall(r"\b\w{3,}\b", prompt)
             content = max(tokens, key=len) if tokens else ""
 
         # Report a derived figure rather than the real (microsecond) compute, so

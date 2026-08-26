@@ -84,7 +84,7 @@ class TestSchemaValidity:
     def test_schema_violation_fails(self):
         result = schema_validity('{"total": "twelve"}', self.SCHEMA)
         assert result.score == 0.0
-        assert result.failures[0][0] is FailureCategory.INVALID_JSON
+        assert result.failures[0][0] is FailureCategory.SCHEMA_VIOLATION
 
     def test_no_schema_only_checks_parseability(self):
         assert schema_validity('{"anything": true}', None).score == 1.0

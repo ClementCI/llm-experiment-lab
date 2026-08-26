@@ -12,14 +12,16 @@ from app.core.exceptions import ProviderError, ProviderTimeoutError, RateLimitEr
 from app.models.dataset import DatasetItem
 from app.models.experiment import Configuration
 from app.models.run import Evaluation, ExperimentRun, Failure
+from app.services.evaluations.classification import classification_accuracy
 from app.services.evaluations.deterministic import (
     EVALUATOR_VERSION,
     EvalResult,
-    exact_match,
     field_accuracy,
     schema_validity,
 )
-from app.services.evaluations.judge import LLMJudge
+from app.services.evaluations.generation import generation_similarity
+from app.services.evaluations.judge import LLMJudge, criteria_for
+from app.services.evaluations.qa import qa_correctness
 from app.services.providers.base import GenerationParams, Message
 from app.services.providers.registry import ProviderRegistry, generate_with_retry
 
@@ -32,9 +34,23 @@ def render_prompt(template: str, item: DatasetItem) -> str:
 
 
 def deterministic_evaluator_for(task_type: TaskType) -> tuple[str, object]:
-    if task_type in (TaskType.EXTRACTION,):
-        return "field_accuracy", field_accuracy
-    return "exact_match", exact_match
+    """The deterministic evaluator suited to each task type.
+
+    Everything except extraction previously fell through to exact_match, which
+    scores a correct paraphrase as zero and is close to useless for free-form
+    text.
+    """
+    return {
+        TaskType.EXTRACTION: ("field_accuracy", field_accuracy),
+        TaskType.CLASSIFICATION: ("classification_accuracy", classification_accuracy),
+        TaskType.GENERATION: ("generation_similarity", generation_similarity),
+        TaskType.QUESTION_ANSWERING: ("qa_correctness", qa_correctness),
+    }[task_type]
+
+
+# Evaluators that need the dataset item's input and metadata, not just the
+# expected output — groundedness has to see the context it is grounding against.
+_CONTEXT_AWARE = {"qa_correctness"}
 
 
 class ExperimentRunner:
@@ -122,7 +138,15 @@ class ExperimentRunner:
             run.finish_reason = response.finish_reason
 
             evaluator_name, evaluator_fn = deterministic_evaluator_for(task_type)
-            result: EvalResult = evaluator_fn(response.content, item.expected_output)  # type: ignore[operator]
+            if evaluator_name in _CONTEXT_AWARE:
+                result: EvalResult = evaluator_fn(  # type: ignore[operator]
+                    response.content,
+                    item.expected_output,
+                    item.input,
+                    item.item_metadata,
+                )
+            else:
+                result = evaluator_fn(response.content, item.expected_output)  # type: ignore[operator]
 
             unparseable = any(c is FailureCategory.INVALID_JSON for c, _ in result.failures)
             if unparseable:
@@ -148,7 +172,7 @@ class ExperimentRunner:
 
             if self._judge and judge_provider and judge_model:
                 await self._add_judge_evaluation(
-                    run, configuration, item, judge_provider, judge_model
+                    run, configuration, item, judge_provider, judge_model, task_type
                 )
             return run
 
@@ -190,6 +214,7 @@ class ExperimentRunner:
         item: DatasetItem,
         judge_provider: str,
         judge_model: str,
+        task_type: TaskType,
     ) -> None:
         assert self._judge is not None
         try:
@@ -201,6 +226,7 @@ class ExperimentRunner:
                 judge_model=judge_model,
                 generator_provider=configuration.provider,
                 generator_model=configuration.model,
+                criteria=criteria_for(str(task_type)),
             )
         except ProviderError as exc:
             # A judge outage must not be scored as a generator failure.

@@ -68,6 +68,26 @@ export interface ConfigurationMetrics {
   retry_count: number;
   status_counts: Record<string, number>;
   failure_categories: Record<string, number>;
+  primary_evaluator: string | null;
+  classification: ClassificationReport | null;
+}
+
+export interface LabelScore {
+  label: string;
+  support: number;
+  predicted: number;
+  correct: number;
+  precision: number;
+  recall: number;
+  f1: number;
+}
+
+export interface ClassificationReport {
+  labels: LabelScore[];
+  /** confusion[expected][predicted] = count */
+  confusion: Record<string, Record<string, number>>;
+  macro_f1: number;
+  micro_f1: number;
 }
 
 export interface ConstraintCheck {

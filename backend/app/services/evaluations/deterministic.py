@@ -7,11 +7,32 @@ from app.core.enums import FailureCategory
 
 EVALUATOR_VERSION = "v1"
 
-# Evaluators eligible to be an experiment's headline score. Everything else —
-# schema validity, the LLM judge — is diagnostic. Naming them explicitly means
-# adding a secondary evaluator cannot silently promote itself to the primary
-# metric just because evaluation rows loaded in a different order.
-PRIMARY_EVALUATORS = frozenset({"exact_match", "field_accuracy"})
+# Which evaluator provides the headline score, per task type, in order of
+# preference. Selection is by name because a run carries several evaluations and
+# the database guarantees no ordering.
+#
+# Generation and question answering prefer the judge: lexical overlap cannot
+# tell a correct paraphrase from a wrong answer, so letting it headline those
+# task types would report confident nonsense. The deterministic evaluator is the
+# fallback for when no judge ran.
+PRIMARY_EVALUATOR_PREFERENCE: dict[str, tuple[str, ...]] = {
+    "extraction": ("field_accuracy",),
+    "classification": ("classification_accuracy",),
+    "generation": ("llm_judge", "generation_similarity"),
+    "question_answering": ("llm_judge", "qa_correctness"),
+}
+
+# Every deterministic evaluator that can headline some task type. Used as the
+# fallback when a run's task type is unknown.
+PRIMARY_EVALUATORS = frozenset(
+    {
+        "exact_match",
+        "field_accuracy",
+        "classification_accuracy",
+        "generation_similarity",
+        "qa_correctness",
+    }
+)
 
 
 @dataclass
@@ -140,6 +161,9 @@ def schema_validity(raw_output: str, schema: dict[str, Any] | None) -> EvalResul
         return EvalResult(
             score=0.0,
             criteria={"valid_json": True, "schema_valid": False},
-            failures=[(FailureCategory.INVALID_JSON, f"schema violation: {exc.message}")],
+            # Not INVALID_JSON: this parsed fine, it just was not the shape we
+            # asked for. Reporting both under one label made a conformance
+            # problem indistinguishable from a parse failure.
+            failures=[(FailureCategory.SCHEMA_VIOLATION, f"schema violation: {exc.message}")],
         )
     return EvalResult(score=1.0, criteria={"valid_json": True, "schema_valid": True})

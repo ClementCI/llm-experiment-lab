@@ -61,6 +61,16 @@ export function ComparisonTable({
                 </td>
                 <td className="num">
                   <strong>{pct(m.quality_score)}</strong>
+                  {m.primary_evaluator && (
+                    <div
+                      className="faint"
+                      title="The evaluator that produced this score"
+                    >
+                      {m.primary_evaluator === "llm_judge"
+                        ? "judged"
+                        : m.primary_evaluator.replace(/_/g, " ")}
+                    </div>
+                  )}
                 </td>
                 <td className="num">{usd(m.avg_cost_per_request)}</td>
                 <td className="num">{seconds(m.p50_latency_ms)}</td>

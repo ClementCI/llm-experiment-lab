@@ -79,7 +79,7 @@ class TestSchemaEvaluationIsRecorded:
         ExperimentRunner._add_schema_evaluation(
             run, '{"invoice_number": "INV-1"}', SCHEMA, unparseable=False
         )
-        assert run.failures[0].category is FailureCategory.INVALID_JSON
+        assert run.failures[0].category is FailureCategory.SCHEMA_VIOLATION
 
     def test_unparseable_output_is_not_double_counted(self):
         run = make_run()

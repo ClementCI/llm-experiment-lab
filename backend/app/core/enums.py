@@ -43,6 +43,12 @@ class FailureCategory(StrEnum):
     MISSING_FIELD = "missing_field"
     WRONG_VALUE = "wrong_value"
     INVALID_JSON = "invalid_json"
+    # Parsed as JSON but did not match the declared schema — a different defect
+    # from output that could not be parsed at all.
+    SCHEMA_VIOLATION = "schema_violation"
     WRONG_LABEL = "wrong_label"
+    # Answer not supported by the supplied context.
+    HALLUCINATION = "hallucination"
+    WRONG_CITATION = "wrong_citation"
     LOW_JUDGE_SCORE = "low_judge_score"
     API_ERROR = "api_error"

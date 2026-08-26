@@ -217,6 +217,7 @@ class ExperimentWorkflow:
                     str(configuration.id),
                     configuration.name,
                     by_config.get(configuration.id, []),
+                    task_type=state["task_type"],
                 )
                 for configuration in state["configurations"]
             ]

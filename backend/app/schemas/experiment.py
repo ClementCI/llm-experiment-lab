@@ -179,6 +179,11 @@ class ConfigurationMetricsOut(BaseModel):
     retry_count: int
     status_counts: dict[str, int]
     failure_categories: dict[str, int]
+    # Which evaluator produced quality_score. A generation experiment scored by
+    # a judge and one scored by lexical overlap are very different claims.
+    primary_evaluator: str | None = None
+    # Classification only: per-class precision/recall/F1 and confusion matrix.
+    classification: dict[str, Any] | None = None
 
 
 class RecommendationOut(BaseModel):

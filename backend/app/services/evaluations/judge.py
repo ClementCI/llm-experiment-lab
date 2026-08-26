@@ -10,6 +10,21 @@ JUDGE_VERSION = "v1"
 
 DEFAULT_CRITERIA = ("correctness", "relevance", "completeness")
 
+# The judge is the primary metric for generation and question answering, so its
+# criteria should match what actually matters for each. Asking a QA judge about
+# "clarity" wastes the call; not asking it about groundedness misses the point.
+CRITERIA_BY_TASK: dict[str, tuple[str, ...]] = {
+    "extraction": ("correctness", "completeness"),
+    "classification": ("correctness",),
+    "generation": ("correctness", "relevance", "completeness", "clarity"),
+    "question_answering": ("correctness", "groundedness", "completeness"),
+}
+
+
+def criteria_for(task_type: str | None) -> tuple[str, ...]:
+    return CRITERIA_BY_TASK.get(task_type or "", DEFAULT_CRITERIA)
+
+
 JUDGE_SYSTEM = """You are a strict evaluator of LLM outputs. You score a candidate \
 answer against a reference answer.
 
