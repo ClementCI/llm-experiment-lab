@@ -299,6 +299,26 @@ there is unrecoverable.
 
 ## Roadmap
 
+**Next — richer evaluation metrics, especially for generated text.** The
+deterministic evaluators cover extraction and classification well, but only
+`extraction` currently gets a purpose-built metric. Classification, generation
+and question answering all fall through to `exact_match`, which is close to
+useless for free-form text: a paraphrase that is entirely correct scores zero.
+
+Planned:
+
+- **Generation** — semantic similarity, ROUGE/BLEU where a reference exists, and
+  promoting the LLM judge to the primary metric for these task types rather than
+  leaving it as a secondary signal.
+- **Classification** — precision, recall and F1 per class, plus a confusion
+  matrix. Accuracy alone hides which classes a configuration confuses, which is
+  usually the thing worth fixing.
+- **Question answering** — groundedness and citation correctness against the
+  supplied context, to separate "right answer" from "right answer for the right
+  reason".
+- **Cost accounting** — judge calls are recorded but not yet added to a run's
+  cost, so a cheap generator paired with an expensive judge currently under-reports.
+
 **Next — more providers, including local models.** The provider abstraction exists
 precisely so this is additive, and it is the most direct way to prove that claim:
 
