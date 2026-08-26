@@ -1,4 +1,4 @@
-"""Seed the invoice benchmark and run it end to end against live providers.
+"""Seed a benchmark and run it end to end against live providers.
 
 Usage (with the API running and at least one provider key configured):
 
@@ -6,6 +6,13 @@ Usage (with the API running and at least one provider key configured):
 
 Creates the dataset, an experiment with two configurations that differ only by
 prompt version, triggers the run, and polls until results are available.
+
+One benchmark ships per task type; pick with DEMO_TASK:
+
+    DEMO_TASK=extraction          invoices        -> field accuracy, schema validity
+    DEMO_TASK=classification      support intents -> per-class P/R/F1, confusion matrix
+    DEMO_TASK=generation          product copy    -> ROUGE/BLEU, judged
+    DEMO_TASK=question_answering  policy Q&A      -> groundedness, citations, judged
 
 The provider is chosen from whichever key is present, so the same demo works on
 an Anthropic-only, OpenAI-only, or fully configured setup. Override with
@@ -16,6 +23,7 @@ import asyncio
 import json
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -23,7 +31,7 @@ import httpx
 from app.core.config import get_settings
 
 API = os.getenv("DEMO_API_URL", "http://localhost:8000")
-DATASET_PATH = Path(__file__).resolve().parents[2] / "datasets" / "invoice_dataset_v1.jsonl"
+DATASET_ROOT = Path(__file__).resolve().parents[2] / "datasets"
 
 # Generator is the cheap workhorse; the judge is a stronger, *different* model.
 # They must differ: a model grading its own output rewards its own
@@ -86,32 +94,144 @@ EXTRACTION_SCHEMA = {
     "additionalProperties": False,
 }
 
-PROMPT_V1 = "Extract the invoice details from the following document:\n\n{input}"
 
-PROMPT_V2 = """Extract the invoice details from the document below.
+@dataclass(frozen=True)
+class TaskDemo:
+    """One runnable benchmark: dataset, two prompt variants, constraints.
 
-Rules:
-- `total` is the final amount actually payable, after any discount or credit note.
-- `currency` is the currency attached to that final total, not the first currency mentioned.
-- Return numbers as plain decimals with no thousands separators or currency symbols.
+    Every task ships two prompts that differ only in how much guidance they
+    give, so each run is a like-for-like prompt comparison rather than an
+    arbitrary pair of configurations.
+    """
 
-Document:
-{input}"""
+    dataset: str
+    task_type: str
+    description: str
+    prompt_v1: str
+    prompt_v2: str
+    output_format: str = "text"
+    output_schema: dict | None = None
+    constraints: dict | None = None
+
+    def constraint_set(self) -> dict:
+        # Latency and cost ceilings are generous by default; quality is the axis
+        # these demos are actually about.
+        return self.constraints or {
+            "min_quality": 0.95,
+            "max_cost_per_request": 0.03,
+            "max_p95_latency_s": 10.0,
+        }
 
 
-def load_items() -> list[dict]:
-    items = []
-    for line in DATASET_PATH.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            items.append(json.loads(line))
-    return items
+TASKS: dict[str, TaskDemo] = {
+    "extraction": TaskDemo(
+        dataset="invoice_dataset_v1.jsonl",
+        task_type="extraction",
+        description="Extract structured fields from invoices.",
+        output_format="json",
+        output_schema=EXTRACTION_SCHEMA,
+        prompt_v1="Extract the invoice details from the following document:\n\n{input}",
+        prompt_v2=(
+            "Extract the invoice details from the document below.\n\n"
+            "Rules:\n"
+            "- `total` is the final amount actually payable, after any discount or "
+            "credit note.\n"
+            "- `currency` is the currency attached to that final total, not the first "
+            "currency mentioned.\n"
+            "- Return numbers as plain decimals with no thousands separators or "
+            "currency symbols.\n\n"
+            "Document:\n{input}"
+        ),
+    ),
+    "classification": TaskDemo(
+        dataset="support_intent_v1.jsonl",
+        task_type="classification",
+        description="Route customer support messages to a single intent.",
+        prompt_v1=(
+            "Classify this customer message as one of: CANCELLATION, BILLING, "
+            "TECHNICAL, SHIPPING, PRAISE.\n\nMessage:\n{input}"
+        ),
+        prompt_v2=(
+            "Classify this customer message into exactly one intent.\n\n"
+            "Labels:\n"
+            "- CANCELLATION: wants to stop, pause or close the account\n"
+            "- BILLING: disputes a charge, invoice or amount\n"
+            "- TECHNICAL: something is broken or does not work\n"
+            "- SHIPPING: a physical delivery problem\n"
+            "- PRAISE: positive feedback with no request\n\n"
+            "Rules:\n"
+            "- Choose the customer's primary goal, not every topic they mention.\n"
+            "- A complaint that ends in praise is PRAISE only if nothing is being "
+            "asked for.\n"
+            "- Reply with the label alone and nothing else.\n\n"
+            "Message:\n{input}"
+        ),
+        # Intent routing on ambiguous messages: 95% would be an unrealistic bar.
+        constraints={"min_quality": 0.80, "max_cost_per_request": 0.03},
+    ),
+    "generation": TaskDemo(
+        dataset="product_description_v1.jsonl",
+        task_type="generation",
+        description="Write product copy from a specification.",
+        prompt_v1="Write a short product description.\n\n{input}",
+        prompt_v2=(
+            "Write a short product description of two sentences.\n\n"
+            "Rules:\n"
+            "- Lead with what the product does for the buyer, not the brand name.\n"
+            "- Use the given specifications; invent nothing.\n"
+            "- Plain declarative sentences. No marketing superlatives.\n\n"
+            "{input}"
+        ),
+        # Judged, and a judge rarely awards 95% on open-ended copy.
+        constraints={"min_quality": 0.75, "max_cost_per_request": 0.03},
+    ),
+    "question_answering": TaskDemo(
+        dataset="policy_qa_v1.jsonl",
+        task_type="question_answering",
+        description="Answer policy questions from a supplied context, with citations.",
+        prompt_v1="Answer the question using the context.\n\n{input}",
+        prompt_v2=(
+            "Answer the question using only the numbered context passages.\n\n"
+            "Rules:\n"
+            "- Cite every passage you used as [1], [2], and so on.\n"
+            "- If the context does not contain the answer, say so rather than "
+            "guessing.\n"
+            "- Answer in one or two sentences.\n\n"
+            "{input}"
+        ),
+        constraints={"min_quality": 0.75, "max_cost_per_request": 0.03},
+    ),
+}
 
 
-async def main() -> int:
+def resolve_task(name: str | None = None) -> TaskDemo:
+    """Task chosen by the caller, else DEMO_TASK, else extraction.
+
+    The per-task wrapper scripts pass a name directly; running this module
+    without one falls back to the environment.
+    """
+    chosen = name or os.getenv("DEMO_TASK", "extraction")
+    if chosen not in TASKS:
+        raise SystemExit(f"Unknown task {chosen!r}. Choose from: {', '.join(TASKS)}")
+    return TASKS[chosen]
+
+
+def load_items(dataset: str) -> list[dict]:
+    path = DATASET_ROOT / dataset
+    if not path.exists():
+        raise SystemExit(f"Dataset not found: {path}")
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+
+
+async def main(task_name: str | None = None) -> int:
+    task = resolve_task(task_name)
     provider, generator_model, judge_model = resolve_provider()
-    items = load_items()
+    items = load_items(task.dataset)
     calls = len(items) * 2
-    print(f"Loaded {len(items)} dataset items from {DATASET_PATH.name}")
+    print(f"Task: {task.task_type} — {task.description}")
+    print(f"Loaded {len(items)} dataset items from {task.dataset}")
     print(f"Provider: {provider} | generator: {generator_model} | judge: {judge_model}")
     if provider == "mock":
         print(
@@ -126,9 +246,9 @@ async def main() -> int:
         dataset = await client.post(
             "/datasets",
             json={
-                "name": "invoice_dataset",
+                "name": task.dataset.removesuffix(".jsonl"),
                 "version": "v1",
-                "description": "Structured invoice extraction benchmark",
+                "description": task.description,
                 "items": items,
             },
         )
@@ -143,24 +263,19 @@ async def main() -> int:
                 "model": model,
                 "max_tokens": 512,
                 "prompt_version": version,
-                "system_prompt": "You extract structured data from invoices.",
                 "prompt_template": template,
-                "output_format": "json",
-                "output_schema": EXTRACTION_SCHEMA,
+                "output_format": task.output_format,
+                "output_schema": task.output_schema,
             }
 
         experiment = await client.post(
             "/experiments",
             json={
-                "name": f"Invoice Extraction Benchmark ({generator_model})",
-                "description": "Compare prompt versions on structured invoice extraction.",
-                "task_type": "extraction",
+                "name": f"{task.task_type.replace('_', ' ').title()} ({generator_model})",
+                "description": f"Compare prompt versions. {task.description}",
+                "task_type": task.task_type,
                 "dataset_id": dataset_id,
-                "constraints": {
-                    "min_quality": 0.95,
-                    "max_cost_per_request": 0.03,
-                    "max_p95_latency_s": 5.0,
-                },
+                "constraints": task.constraint_set(),
                 "priority": ["quality", "cost", "latency"],
                 # Pinned explicitly: automatic selection would pick the same
                 # cheap model used as the generator, and the judge refuses to
@@ -169,8 +284,8 @@ async def main() -> int:
                 "judge_provider": provider,
                 "judge_model": judge_model,
                 "configurations": [
-                    config("prompt v1 (baseline)", generator_model, PROMPT_V1, "v1"),
-                    config("prompt v2 (tightened)", generator_model, PROMPT_V2, "v2"),
+                    config("prompt v1 (baseline)", generator_model, task.prompt_v1, "v1"),
+                    config("prompt v2 (tightened)", generator_model, task.prompt_v2, "v2"),
                 ],
             },
         )
@@ -198,16 +313,36 @@ async def main() -> int:
             print(f"Experiment failed: {detail.json().get('error')}")
             return 1
 
-        print(f"\n{'Configuration':<24} {'Quality':>8} {'Cost/req':>10} {'p95':>8} {'Fails':>6}")
-        print("-" * 60)
+        header = (
+            f"\n{'Configuration':<24} {'Quality':>8} {'Scored by':>22} "
+            f"{'Cost/req':>10} {'p95':>8} {'Fails':>6}"
+        )
+        print(header)
+        print("-" * len(header))
         for m in body["metrics"]:
             print(
                 f"{m['configuration_name']:<24} "
                 f"{m['quality_score']:>7.1%} "
+                f"{(m.get('primary_evaluator') or '-'):>22} "
                 f"{m['avg_cost_per_request']:>10.5f} "
                 f"{m['p95_latency_ms'] / 1000:>7.2f}s "
                 f"{m['failure_rate']:>5.0%}"
             )
+
+        for m in body["metrics"]:
+            report = m.get("classification")
+            if not report:
+                continue
+            print(f"\nPer-class breakdown — {m['configuration_name']}")
+            print(f"  macro F1 {report['macro_f1']}   micro F1 {report['micro_f1']}")
+            print(f"  {'class':<16}{'P':>8}{'R':>8}{'F1':>8}{'support':>9}")
+            for label in report["labels"]:
+                invented = "" if label["support"] else "  (never a true label)"
+                print(
+                    f"  {label['label']:<16}{label['precision']:>8.2f}"
+                    f"{label['recall']:>8.2f}{label['f1']:>8.2f}"
+                    f"{label['support']:>9}{invented}"
+                )
 
         recommendation = body["recommendation"]
         print(f"\nRecommendation: {recommendation['reason']}")

@@ -1,0 +1,18 @@
+{"input": "I'd like to cancel my subscription effective at the end of this billing period.", "expected_output": "CANCELLATION", "metadata": {"difficulty": "easy"}}
+{"input": "Please close my account. I no longer need the service.", "expected_output": "CANCELLATION", "metadata": {"difficulty": "easy"}}
+{"input": "I was charged twice for the same month. Can you refund the duplicate?", "expected_output": "BILLING", "metadata": {"difficulty": "easy"}}
+{"input": "My invoice shows the Pro plan but I'm on Starter. The amount looks wrong.", "expected_output": "BILLING", "metadata": {"difficulty": "easy"}}
+{"input": "The export button does nothing when I click it. Console shows a 500 error.", "expected_output": "TECHNICAL", "metadata": {"difficulty": "easy"}}
+{"input": "I can't log in. Password reset emails never arrive.", "expected_output": "TECHNICAL", "metadata": {"difficulty": "easy"}}
+{"input": "My order was supposed to arrive Tuesday and the tracking hasn't updated in four days.", "expected_output": "SHIPPING", "metadata": {"difficulty": "easy"}}
+{"input": "Wrong item in the box — I ordered the black one and received white.", "expected_output": "SHIPPING", "metadata": {"difficulty": "medium"}}
+{"input": "Just wanted to say your support team sorted my issue in ten minutes. Brilliant.", "expected_output": "PRAISE", "metadata": {"difficulty": "easy"}}
+{"input": "Your billing page is the clearest I've used. Whoever designed it deserves a raise.", "expected_output": "PRAISE", "metadata": {"difficulty": "hard", "note": "mentions billing but is praise"}}
+{"input": "I'm cancelling because you charged me twice and nobody replied for a week.", "expected_output": "CANCELLATION", "metadata": {"difficulty": "hard", "note": "billing mentioned, but the intent is to cancel"}}
+{"input": "Before I cancel — is there any way to pause the plan for two months instead?", "expected_output": "CANCELLATION", "metadata": {"difficulty": "hard", "note": "the word cancel appears but the request is retention"}}
+{"input": "The app crashes on upload, so I've stopped paying. Sort it out or I'm gone.", "expected_output": "TECHNICAL", "metadata": {"difficulty": "hard", "note": "threatens cancellation, root cause is technical"}}
+{"input": "Why is there a shipping fee on a digital download? That can't be right.", "expected_output": "BILLING", "metadata": {"difficulty": "hard", "note": "says shipping but is a charge dispute"}}
+{"input": "Package delivered to the wrong address and now I've been billed for a replacement.", "expected_output": "SHIPPING", "metadata": {"difficulty": "hard", "note": "two intents; delivery is the primary one"}}
+{"input": "Can you confirm my card details are stored securely? I'd rather not be charged again by mistake.", "expected_output": "BILLING", "metadata": {"difficulty": "medium"}}
+{"input": "Site's been down for me since this morning but my colleague can reach it fine.", "expected_output": "TECHNICAL", "metadata": {"difficulty": "medium"}}
+{"input": "Thanks for the quick delivery, arrived a day early.", "expected_output": "PRAISE", "metadata": {"difficulty": "hard", "note": "mentions delivery but is praise, not a shipping problem"}}

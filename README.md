@@ -79,16 +79,18 @@ can only use the published host port. Compose sets both; outside Docker
 `INTERNAL_API_URL` is unset and both contexts share one address. Deploying the
 two services separately means setting both.
 
-The app starts **empty**. To populate it, run the end-to-end demo, which creates
-the invoice benchmark, runs two prompt versions, and prints the comparison table
-and recommendation:
+The app starts **empty**. To populate it, run one of the four demos — each
+creates its dataset, runs two prompt versions, and prints the comparison and
+recommendation:
 
 ```bash
-docker compose exec backend python scripts/seed_demo.py
+docker compose exec backend python scripts/demo_extraction.py
 ```
 
-With a provider key configured that makes real API calls. Without one it runs
-offline against the deterministic mock — the full pipeline either way.
+There is one per task type (`demo_extraction`, `demo_classification`,
+`demo_generation`, `demo_qa`) — see [Task types](#task-types). With a provider key
+configured they make real API calls; without one they run offline against the
+deterministic mock, exercising the full pipeline either way.
 
 Then reload `http://localhost:3000` to see the experiment, its per-configuration
 metrics, failure analysis, and the recommendation.
@@ -209,6 +211,123 @@ The two supported SDKs diverge in ways that matter for a benchmarking tool:
 Because a silently-ignored knob would make two configurations look identical and
 quietly invalidate a comparison, configuration validation **rejects** a knob the
 target provider does not support rather than dropping it.
+
+## Task types
+
+An experiment's task type is **not a label** — it selects the evaluators, decides
+which metric headlines the result, validates the dataset shape, and chooses what
+the LLM judge is asked about.
+
+Each ships with its own dataset and a standalone demo script:
+
+```bash
+uv run python scripts/demo_extraction.py
+```
+
+```bash
+uv run python scripts/demo_classification.py
+```
+
+```bash
+uv run python scripts/demo_generation.py
+```
+
+```bash
+uv run python scripts/demo_qa.py
+```
+
+| Script | Dataset | Headline metric |
+|---|---|---|
+| `demo_extraction.py` | 18 invoices | field accuracy + schema conformance |
+| `demo_classification.py` | 18 support messages, 5 intents | accuracy + per-class P/R/F1 |
+| `demo_generation.py` | 15 product specs | **LLM judge**, with ROUGE/BLEU alongside |
+| `demo_qa.py` | 15 policy questions | **LLM judge**, with groundedness + citations |
+
+Each runs two prompts differing only in how much guidance they give, so the
+result is a like-for-like prompt comparison. All four share one implementation
+(`seed_demo.py`), which also accepts `DEMO_TASK` if you prefer a single entry
+point. With no provider key they run offline against the mock; the two judged
+demos make twice as many API calls as their item count.
+
+### `extraction` — pull structured fields out of a document
+
+Dataset: [`invoice_dataset_v1.jsonl`](datasets/invoice_dataset_v1.jsonl), 18 invoices.
+
+```json
+{"input": "ACME Corp\nInvoice No: INV-2024-001\nTotal Due: 1200.00 EUR",
+ "expected_output": {"invoice_number": "INV-2024-001", "total": 1200.00, "currency": "EUR"}}
+```
+
+`expected_output` **must be an object** — the dataset is rejected otherwise.
+Scored by field-level accuracy (the fraction of expected fields matched), plus
+schema conformance when the configuration declares a schema. The benchmark is
+built to discriminate: multi-currency documents, European thousands separators,
+totals that follow a credit note.
+
+### `classification` — assign exactly one label
+
+Dataset: [`support_intent_v1.jsonl`](datasets/support_intent_v1.jsonl), 18 support
+messages across five intents.
+
+```json
+{"input": "I'd like to cancel my subscription.", "expected_output": "CANCELLATION"}
+```
+
+`expected_output` is the label as a plain string. Comparison is case- and
+punctuation-insensitive, and a label wrapped as `{"label": "..."}` is unwrapped,
+so a formatting difference is never reported as a misclassification.
+
+Beyond accuracy you get **per-class precision, recall and F1 plus a confusion
+matrix**. These are corpus-level — per case a classifier is only right or wrong —
+so each run records its predicted and expected label and the report is built
+during aggregation. Accuracy tells you how often a configuration is right; the
+matrix tells you *which classes it confuses*, which is the part you can act on.
+Labels the model invents show as support 0 and are excluded from macro-F1.
+
+The benchmark includes the cases that separate a good router from a keyword
+matcher: a cancellation that complains about billing, praise that mentions
+delivery, a technical fault phrased as a threat to leave.
+
+### `generation` — write free-form text
+
+Dataset: [`product_description_v1.jsonl`](datasets/product_description_v1.jsonl),
+15 product specs with reference copy.
+
+```json
+{"input": "Product: Aurora Desk Lamp\nSpecs: 5W LED, USB-C, 40cm reach",
+ "expected_output": "The Aurora Desk Lamp puts 5W of LED light exactly where you need it..."}
+```
+
+**Headlined by the LLM judge.** ROUGE-1/2/L, BLEU and token-F1 run alongside, but
+they cannot tell a correct paraphrase from a wrong answer, so letting them decide
+would report confident nonsense. They stay because they are free and reproducible,
+and they catch a configuration that has collapsed — empty output, echoed prompt,
+wrong language — without waiting on a judge. A low-overlap failure is labelled as
+*possibly a valid paraphrase* rather than asserted to be wrong.
+
+### `question_answering` — answer from a supplied context
+
+Dataset: [`policy_qa_v1.jsonl`](datasets/policy_qa_v1.jsonl), 15 policy questions.
+
+```json
+{"input": "Context:\n[1] Standard delivery takes 3-5 working days.\n[2] Express arrives next day.\nQuestion: How long is standard delivery?",
+ "expected_output": {"answer": "3 to 5 working days.", "citations": ["1"]}}
+```
+
+The context goes **in the input**, because the prompt template only receives
+`{input}` — a context tucked away in metadata would never reach the model.
+Numbered passages let the model cite them; citations are matched on `[n]` markers.
+
+Scored on answer overlap, **groundedness**, and **citation F1**, headlined by the
+judge. Groundedness asks whether the answer's content words (stopwords excluded)
+appear in the context — it catches fabrication, but also penalises a heavy
+paraphrase, so it is a separate signal rather than folded into correctness. An
+ungrounded answer is flagged `hallucination`; a wrong or missing citation is
+flagged `wrong_citation`.
+
+The benchmark includes questions needing two passages combined, arithmetic over a
+passage, and one that is **unanswerable from the context** — where the correct
+behaviour is to say so, and any confident answer is a fabrication.
 
 ## Evaluation
 
