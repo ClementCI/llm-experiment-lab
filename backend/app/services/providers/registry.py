@@ -6,6 +6,7 @@ from app.core.enums import ProviderName
 from app.core.exceptions import ProviderError, ProviderTimeoutError, RateLimitError
 from app.services.providers.anthropic_provider import AnthropicProvider
 from app.services.providers.base import GenerationParams, LLMProvider, LLMResponse, Message
+from app.services.providers.mock_provider import MockProvider
 from app.services.providers.openai_provider import OpenAIProvider
 
 
@@ -24,10 +25,15 @@ class ProviderRegistry:
 
         settings = get_settings()
         timeout = settings.request_timeout_seconds
-        if name == ProviderName.ANTHROPIC:
+        if name == ProviderName.MOCK:
+            # No key, no network, no cost. Available unconditionally because it
+            # cannot reach anything — using it requires explicitly selecting the
+            # mock provider on a configuration.
+            provider: LLMProvider = MockProvider()
+        elif name == ProviderName.ANTHROPIC:
             if not settings.anthropic_api_key:
                 raise ProviderError("ANTHROPIC_API_KEY is not configured")
-            provider: LLMProvider = AnthropicProvider(settings.anthropic_api_key, timeout)
+            provider = AnthropicProvider(settings.anthropic_api_key, timeout)
         elif name == ProviderName.OPENAI:
             if not settings.openai_api_key:
                 raise ProviderError("OPENAI_API_KEY is not configured")

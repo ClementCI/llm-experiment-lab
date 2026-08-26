@@ -22,7 +22,7 @@ import httpx
 
 from app.core.config import get_settings
 
-API = "http://localhost:8000"
+API = os.getenv("DEMO_API_URL", "http://localhost:8000")
 DATASET_PATH = Path(__file__).resolve().parents[2] / "datasets" / "invoice_dataset_v1.jsonl"
 
 # Generator is the cheap workhorse; the judge is a stronger, *different* model.
@@ -31,11 +31,21 @@ DATASET_PATH = Path(__file__).resolve().parents[2] / "datasets" / "invoice_datas
 PROVIDER_DEFAULTS = {
     "anthropic": {"generator": "claude-haiku-4-5", "judge": "claude-sonnet-4-6"},
     "openai": {"generator": "gpt-4o-mini", "judge": "gpt-4o"},
+    # Two naming variants of the same offline extractor. They score identically,
+    # which is the honest result: the mock ignores the prompt, so a prompt
+    # comparison cannot separate them. Useful precisely because it shows the
+    # pipeline reporting a real null result rather than inventing a winner.
+    "mock": {"generator": "rule-based-v1", "judge": "rule-based-v2"},
 }
 
 
 def resolve_provider() -> tuple[str, str, str]:
-    """Pick provider and models from configured keys, allowing env overrides."""
+    """Pick provider and models from configured keys, allowing env overrides.
+
+    Falls back to the offline mock provider when no key is configured, so the
+    demo runs the real pipeline end to end on a fresh clone. Only the model
+    responses are stubbed; every score, metric and recommendation is computed.
+    """
     settings = get_settings()
     available = [
         name
@@ -44,16 +54,12 @@ def resolve_provider() -> tuple[str, str, str]:
             ("openai", settings.openai_api_key),
         )
         if key
-    ]
-    if not available:
-        raise SystemExit(
-            "No provider key configured. Set ANTHROPIC_API_KEY or OPENAI_API_KEY in .env."
-        )
+    ] or ["mock"]
 
     provider = os.getenv("DEMO_PROVIDER") or available[0]
     if provider not in PROVIDER_DEFAULTS:
         raise SystemExit(f"Unknown DEMO_PROVIDER {provider!r}")
-    if provider not in available:
+    if provider not in available and provider != "mock":
         raise SystemExit(f"DEMO_PROVIDER is {provider!r} but no key is configured for it.")
 
     defaults = PROVIDER_DEFAULTS[provider]
@@ -105,7 +111,14 @@ async def main() -> int:
     calls = len(items) * 2
     print(f"Loaded {len(items)} dataset items from {DATASET_PATH.name}")
     print(f"Provider: {provider} | generator: {generator_model} | judge: {judge_model}")
-    print(f"This makes {calls} generation + {calls} judge real API calls.")
+    if provider == "mock":
+        print(
+            "No provider key configured, so this runs offline against the "
+            "deterministic mock. The full pipeline still executes: only the model "
+            "responses are stubbed, every score and metric is measured."
+        )
+    else:
+        print(f"This makes {calls} generation + {calls} judge real API calls.")
 
     async with httpx.AsyncClient(base_url=API, timeout=60) as client:
         dataset = await client.post(

@@ -101,20 +101,31 @@ The configuration form adapts to the selected provider — Anthropic shows
 `effort`, OpenAI shows `temperature` — so the payload can never carry a knob the
 backend will reject.
 
-To develop the UI without provider keys, run the backend against SQLite and seed
-a finished experiment:
+### Running without provider keys
+
+`scripts/seed_demo.py` falls back to the offline `mock` provider when no key is
+configured, so a fresh clone can run the whole pipeline immediately:
 
 ```bash
 cd backend && DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run alembic upgrade head
 ```
 
 ```bash
-cd backend && DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run python scripts/seed_dev_data.py
+cd backend && DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run python scripts/seed_demo.py
 ```
 
-That writes a two-configuration benchmark where one config misses the quality bar
-and one passes, with failures spanning several categories — enough to exercise
-every view. It is development tooling, not part of the product.
+The mock is not a stub replaying canned answers — it is a deliberately naive
+rule-based extractor. **Only the model responses are offline; every score,
+failure category, metric and recommendation is genuinely computed** by the same
+code that runs against a real provider. Its mistakes are real mistakes: it takes
+the first currency mentioned and the last decimal in the document, so it
+genuinely fails the multi-currency, European-separator and credit-note cases in
+the benchmark.
+
+That also makes it usable as a baseline candidate in a real experiment. "Does the
+LLM actually beat a regex?" is a fair question for an extraction task, and it
+costs nothing to answer — the mock reports `$0` per request because it genuinely
+has no API cost.
 
 ## Provider abstraction
 
