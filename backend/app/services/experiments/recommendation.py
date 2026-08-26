@@ -63,6 +63,46 @@ def check_constraints(
     )
 
 
+def _usd(value: float) -> str:
+    """Per-request costs sit far below a cent; fixed decimals hide differences."""
+    if value == 0:
+        return "$0"
+    if value < 0.01:
+        return f"${value:.8f}".rstrip("0")
+    return f"${value:.4f}"
+
+
+def _axis_value(axis: str, metrics: ConfigurationMetrics) -> float:
+    return {
+        "quality": metrics.quality_score,
+        "cost": metrics.avg_cost_per_request,
+        "latency": metrics.p95_latency_ms,
+    }[axis]
+
+
+def _axis_display(axis: str, metrics: ConfigurationMetrics) -> str:
+    if axis == "quality":
+        return f"{metrics.quality_score:.1%}"
+    if axis == "cost":
+        return f"{_usd(metrics.avg_cost_per_request)}/request"
+    return f"{metrics.p95_latency_ms / 1000:.2f}s"
+
+
+def _decisive_axis(
+    best: ConfigurationMetrics, runner_up: ConfigurationMetrics, priority: list[str]
+) -> str | None:
+    """The first priority axis on which the winner actually differs.
+
+    Without this the explanation cannot say why one configuration beat another
+    when they tie on the headline metric — which is the common case once two
+    configurations both hit their quality target.
+    """
+    for axis in priority:
+        if _axis_value(axis, best) != _axis_value(axis, runner_up):
+            return axis
+    return None
+
+
 def _sort_key(metrics: ConfigurationMetrics, priority: list[str]) -> tuple[float, ...]:
     axes = {
         "quality": -metrics.quality_score,  # higher is better
@@ -108,15 +148,47 @@ def recommend(
 
     ranked = sorted(valid, key=lambda m: _sort_key(m, priority))
     best = ranked[0]
-    reason = (
-        f"'{best.configuration_name}' is the best configuration satisfying all constraints, "
-        f"ranked by {' > '.join(priority)}. "
-        f"Quality {best.quality_score:.1%}, "
-        f"cost ${best.avg_cost_per_request:.5f}/request, "
-        f"p95 latency {best.p95_latency_ms / 1000:.2f}s, "
-        f"failure rate {best.failure_rate:.1%}. "
-        f"{len(valid)} of {len(all_metrics)} configurations met the constraints."
-    )
+
+    parts = [
+        f"'{best.configuration_name}' wins, ranked by {' > '.join(priority)}.",
+        (
+            f"Quality {best.quality_score:.1%}, cost {_usd(best.avg_cost_per_request)}/request, "
+            f"p95 latency {best.p95_latency_ms / 1000:.2f}s, "
+            f"failure rate {best.failure_rate:.1%}."
+        ),
+    ]
+
+    if len(ranked) > 1:
+        runner_up = ranked[1]
+        axis = _decisive_axis(best, runner_up, priority)
+        if axis is None:
+            parts.append(
+                f"It is tied with '{runner_up.configuration_name}' on every ranked axis; "
+                "the order is a deterministic tie-break, not a measured difference."
+            )
+        else:
+            tied = [
+                a
+                for a in priority
+                if a == axis or _axis_value(a, best) == _axis_value(a, runner_up)
+            ]
+            tied_before = [a for a in tied if a != axis]
+            detail = (
+                f"Decided on {axis}: {_axis_display(axis, best)} versus "
+                f"{_axis_display(axis, runner_up)} for '{runner_up.configuration_name}'."
+            )
+            if tied_before:
+                detail += f" They tie on {' and '.join(tied_before)}."
+            lower = [a for a in priority[priority.index(axis) + 1 :]]
+            if lower:
+                detail += (
+                    f" {' and '.join(lower).capitalize()} did not affect the outcome, "
+                    f"being ranked below {axis}."
+                )
+            parts.append(detail)
+
+    parts.append(f"{len(valid)} of {len(all_metrics)} configurations satisfied the constraints.")
+    reason = " ".join(parts)
     return RecommendationResult(
         configuration_id=best.configuration_id,
         reason=reason,

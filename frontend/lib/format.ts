@@ -1,9 +1,14 @@
 export const pct = (value: number): string => `${(value * 100).toFixed(1)}%`;
 
-/** LLM costs are often well below a cent, so fixed 2dp would show every config as $0.00. */
+/**
+ * Per-request LLM costs run far below a cent, so any fixed number of decimals
+ * rounds competing configurations to the same string. That is not cosmetic: the
+ * recommendation ranks on cost, so a tie shown here can be the very axis the
+ * winner was decided on. Significant digits keep the difference visible.
+ */
 export const usd = (value: number): string => {
   if (value === 0) return "$0";
-  if (value < 0.01) return `$${value.toFixed(5)}`;
+  if (value < 0.01) return `$${Number(value.toPrecision(3))}`;
   return `$${value.toFixed(4)}`;
 };
 

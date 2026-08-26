@@ -201,7 +201,7 @@ export default async function ExperimentDetailPage({
                 <span className="pill">{config.output_format}</span>
                 {config.output_format === "json" && (
                   <span
-                    className={config.output_schema ? "tag-ok" : "tag-bad"}
+                    className="pill"
                     title={
                       config.output_schema
                         ? "Structured output enforced by the provider"

@@ -54,8 +54,8 @@ let nextKey = 2;
 const blankConfig = (index: number): ConfigDraft => ({
   key: nextKey++,
   name: `config-${index}`,
-  provider: "anthropic",
-  model: ANTHROPIC_MODELS[0],
+  provider: "openai",
+  model: OPENAI_MODELS[0],
   prompt_version: `v${index}`,
   system_prompt: "",
   prompt_template: DEFAULT_TEMPLATE,
@@ -353,8 +353,8 @@ export function NewExperimentForm({
                     changeProvider(config.key, e.target.value as ProviderName)
                   }
                 >
-                  <option value="anthropic">Anthropic</option>
                   <option value="openai">OpenAI</option>
+                  <option value="anthropic">Anthropic</option>
                 </select>
               </div>
               <div className="field">

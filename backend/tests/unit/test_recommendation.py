@@ -122,6 +122,73 @@ class TestRecommend:
         # Even with no winner, the user still gets a ranking to inspect.
         assert result.ranked_configuration_ids == ["a"]
 
+    def test_reason_names_the_axis_that_decided_it(self):
+        # Equal quality, so cost decides. Without this the explanation reads as
+        # if the winner were simply better, which it is not.
+        result = recommend(
+            [
+                make_metrics("a", "cheap", quality=1.0, cost=0.00002633, p95_ms=3090),
+                make_metrics("b", "pricey", quality=1.0, cost=0.00003440, p95_ms=1140),
+            ],
+            {},
+            ["quality", "cost", "latency"],
+        )
+        assert result.configuration_id == "a"
+        assert "Decided on cost" in result.reason
+        assert "tie on quality" in result.reason
+
+    def test_reason_shows_costs_that_differ_below_a_cent(self):
+        result = recommend(
+            [
+                make_metrics("a", "cheap", quality=1.0, cost=0.00002633),
+                make_metrics("b", "pricey", quality=1.0, cost=0.00003440),
+            ],
+            {},
+            ["quality", "cost"],
+        )
+        # Rounded to five decimals both are "$0.00003" and the deciding factor
+        # would be invisible in the very sentence explaining it.
+        assert "0.00002633" in result.reason
+        assert "0.0000344" in result.reason
+
+    def test_reason_says_which_axes_were_irrelevant(self):
+        result = recommend(
+            [
+                make_metrics("a", "best", quality=0.99, cost=0.5, p95_ms=9000),
+                make_metrics("b", "other", quality=0.90, cost=0.001, p95_ms=100),
+            ],
+            {},
+            ["quality", "cost", "latency"],
+        )
+        # The winner is worse on both lower axes; saying so pre-empts "why did
+        # it pick the slow expensive one".
+        assert "Decided on quality" in result.reason
+        assert "did not affect the outcome" in result.reason
+
+    def test_exact_tie_is_reported_as_a_tie_break(self):
+        result = recommend(
+            [
+                make_metrics("a", "alpha", quality=1.0, cost=0.00002, p95_ms=1000),
+                make_metrics("b", "beta", quality=1.0, cost=0.00002, p95_ms=1000),
+            ],
+            {},
+        )
+        # Claiming a winner without saying it was arbitrary would overstate it.
+        assert "tied" in result.reason
+        assert "tie-break" in result.reason
+
+    def test_single_valid_config_has_no_comparison_clause(self):
+        result = recommend(
+            [
+                make_metrics("a", "only", quality=0.99),
+                make_metrics("b", "disqualified", quality=0.50),
+            ],
+            {"min_quality": 0.95},
+        )
+        assert result.configuration_id == "a"
+        assert "Decided on" not in result.reason
+        assert "1 of 2 configurations satisfied" in result.reason
+
     def test_ranking_lists_every_valid_config_best_first(self):
         result = recommend(
             [

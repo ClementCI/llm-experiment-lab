@@ -47,11 +47,13 @@ def resolve_provider() -> tuple[str, str, str]:
     responses are stubbed; every score, metric and recommendation is computed.
     """
     settings = get_settings()
+    # OpenAI first: it is the default provider elsewhere, so with both keys
+    # configured the demo matches what the UI would have created.
     available = [
         name
         for name, key in (
-            ("anthropic", settings.anthropic_api_key),
             ("openai", settings.openai_api_key),
+            ("anthropic", settings.anthropic_api_key),
         )
         if key
     ] or ["mock"]
