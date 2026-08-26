@@ -5,13 +5,13 @@ import anthropic
 
 from app.core.enums import ProviderName
 from app.core.exceptions import ProviderError, ProviderTimeoutError, RateLimitError
-from app.services.providers.base import GenerationParams, LLMResponse, Message
-from app.services.providers.pricing import estimate_cost
-
-JSON_FALLBACK_INSTRUCTION = (
-    "Respond with a single valid JSON object and nothing else. "
-    "Do not wrap it in markdown fences or add commentary."
+from app.services.providers.base import (
+    JSON_INSTRUCTION,
+    GenerationParams,
+    LLMResponse,
+    Message,
 )
+from app.services.providers.pricing import estimate_cost
 
 
 class AnthropicProvider:
@@ -47,7 +47,7 @@ class AnthropicProvider:
                 # Without a schema the API cannot constrain the output, so fall
                 # back to instructing the model and let the evaluator catch
                 # any malformed result rather than pretending it is guaranteed.
-                system = f"{system}\n\n{JSON_FALLBACK_INSTRUCTION}".strip()
+                system = f"{system or ''}\n\n{JSON_INSTRUCTION}".strip()
 
         kwargs: dict[str, Any] = {
             "model": params.model,

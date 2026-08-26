@@ -3,6 +3,17 @@ from typing import Any, Protocol, runtime_checkable
 
 from app.core.enums import ProviderName
 
+# Appended to the system prompt when JSON output is requested without a schema.
+#
+# Both providers need it, for different reasons. Anthropic cannot constrain the
+# output at all without a schema, so this is the only thing asking for JSON.
+# OpenAI *rejects* `response_format: json_object` outright unless the word
+# "json" appears somewhere in the messages, so omitting it is a hard 400.
+JSON_INSTRUCTION = (
+    "Respond with a single valid JSON object and nothing else. "
+    "Do not wrap it in markdown fences or add commentary."
+)
+
 
 @dataclass(frozen=True)
 class Message:

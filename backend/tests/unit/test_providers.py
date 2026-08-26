@@ -125,10 +125,12 @@ class TestAnthropicProvider:
         assert fmt["type"] == "json_schema"
         assert fmt["schema"] == schema
 
-    async def test_json_mode_without_schema_falls_back_to_instruction(self):
+    @pytest.mark.parametrize("system", [None, "You extract invoices."])
+    async def test_json_mode_without_schema_falls_back_to_instruction(self, system):
         recorder = Recorder((200, ANTHROPIC_BODY))
         await anthropic_provider(recorder).generate(
-            MESSAGES, GenerationParams(model="claude-haiku-4-5", json_mode=True)
+            MESSAGES,
+            GenerationParams(model="claude-haiku-4-5", json_mode=True, system=system),
         )
 
         body = recorder.body()
@@ -136,6 +138,8 @@ class TestAnthropicProvider:
         # not claim a json_schema format it has no schema for.
         assert "format" not in body.get("output_config", {})
         assert "JSON" in body["system"]
+        if system:
+            assert system in body["system"]
 
     async def test_rate_limit_is_translated_to_domain_error(self):
         recorder = Recorder((429, {"error": {"message": "slow down"}}))
@@ -191,6 +195,49 @@ class TestOpenAIProvider:
             MESSAGES, GenerationParams(model="gpt-4o-mini", json_mode=True)
         )
         assert recorder.body()["response_format"] == {"type": "json_object"}
+
+    @pytest.mark.parametrize("system", [None, "You extract invoices."])
+    async def test_json_object_mode_always_mentions_json_in_messages(self, system):
+        """OpenAI 400s on json_object mode unless the messages contain "json".
+
+        The caller's prompt template may never say it — the UI's default does
+        not — so the adapter has to guarantee it. A mock transport returns 200
+        regardless, which is exactly why this asserts the request shape rather
+        than trusting the response.
+        """
+        recorder = Recorder((200, OPENAI_BODY))
+        await openai_provider(recorder).generate(
+            MESSAGES,
+            GenerationParams(model="gpt-4o-mini", json_mode=True, system=system),
+        )
+
+        body = recorder.body()
+        assert body["response_format"] == {"type": "json_object"}
+        combined = " ".join(m["content"] for m in body["messages"]).lower()
+        assert "json" in combined
+
+    async def test_json_object_mode_keeps_the_callers_system_prompt(self):
+        recorder = Recorder((200, OPENAI_BODY))
+        await openai_provider(recorder).generate(
+            MESSAGES,
+            GenerationParams(model="gpt-4o-mini", json_mode=True, system="You extract invoices."),
+        )
+        system_message = recorder.body()["messages"][0]["content"]
+        assert "You extract invoices." in system_message
+
+    async def test_schema_mode_does_not_need_the_instruction(self):
+        # json_schema constrains the output directly, so the prompt is left alone.
+        recorder = Recorder((200, OPENAI_BODY))
+        await openai_provider(recorder).generate(
+            MESSAGES,
+            GenerationParams(
+                model="gpt-4o-mini",
+                json_mode=True,
+                json_schema={"type": "object", "properties": {}},
+                system="You extract invoices.",
+            ),
+        )
+        assert recorder.body()["messages"][0]["content"] == "You extract invoices."
 
     async def test_json_mode_with_schema_uses_json_schema(self):
         schema = {"type": "object", "properties": {"total": {"type": "number"}}}

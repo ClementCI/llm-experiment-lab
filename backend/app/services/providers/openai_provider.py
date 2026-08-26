@@ -5,7 +5,12 @@ import openai
 
 from app.core.enums import ProviderName
 from app.core.exceptions import ProviderError, ProviderTimeoutError, RateLimitError
-from app.services.providers.base import GenerationParams, LLMResponse, Message
+from app.services.providers.base import (
+    JSON_INSTRUCTION,
+    GenerationParams,
+    LLMResponse,
+    Message,
+)
 from app.services.providers.pricing import estimate_cost
 
 
@@ -19,20 +24,12 @@ class OpenAIProvider:
         self._client = openai.AsyncOpenAI(**kwargs)
 
     async def generate(self, messages: list[Message], params: GenerationParams) -> LLMResponse:
-        payload: list[dict[str, str]] = []
-        if params.system:
-            payload.append({"role": "system", "content": params.system})
-        payload.extend({"role": m.role, "content": m.content} for m in messages)
+        system = params.system
+        response_format: dict[str, Any] | None = None
 
-        kwargs: dict[str, Any] = {
-            "model": params.model,
-            "max_tokens": params.max_tokens,
-            "temperature": params.temperature,
-            "messages": payload,
-        }
         if params.json_mode:
             if params.json_schema:
-                kwargs["response_format"] = {
+                response_format = {
                     "type": "json_schema",
                     "json_schema": {
                         "name": "output",
@@ -41,7 +38,26 @@ class OpenAIProvider:
                     },
                 }
             else:
-                kwargs["response_format"] = {"type": "json_object"}
+                response_format = {"type": "json_object"}
+                # OpenAI returns a 400 for json_object mode unless the word
+                # "json" appears in the messages. Without a schema the caller's
+                # prompt may never mention it, so the instruction has to be
+                # added here rather than left to whoever wrote the template.
+                system = f"{system or ''}\n\n{JSON_INSTRUCTION}".strip()
+
+        payload: list[dict[str, str]] = []
+        if system:
+            payload.append({"role": "system", "content": system})
+        payload.extend({"role": m.role, "content": m.content} for m in messages)
+
+        kwargs: dict[str, Any] = {
+            "model": params.model,
+            "max_tokens": params.max_tokens,
+            "temperature": params.temperature,
+            "messages": payload,
+        }
+        if response_format is not None:
+            kwargs["response_format"] = response_format
 
         started = time.perf_counter()
         try:
