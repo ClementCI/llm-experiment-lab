@@ -23,6 +23,9 @@ import re
 from typing import Any
 
 from app.core.enums import ProviderName
+
+# Pure functions over strings, with no dependency back on the provider layer.
+from app.services.evaluations.text import rouge_l, rouge_n, token_f1
 from app.services.providers.base import GenerationParams, LLMResponse, Message
 
 # Naive on purpose: first currency mentioned wins, which is wrong whenever a
@@ -86,32 +89,69 @@ def _as_fields(blob: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def judge_like_response(prompt: str) -> str | None:
-    """Score a candidate against a reference by field agreement.
+def _prose_criterion(name: str, candidate: str, reference: str) -> float:
+    """Score one criterion by a word-overlap measure that suits it.
 
-    Deterministic and actually computed — not a canned verdict. It is a weaker
-    signal than a real judge (it cannot assess prose), which is the honest
-    limitation of judging without a model.
+    Not equivalent to what a model judges, but each number is genuinely
+    computed and the criteria differ from one another, so an offline run shows a
+    spread instead of one repeated figure.
+    """
+    match name.strip().casefold():
+        case "completeness":
+            # Did the answer cover the reference? Recall-oriented.
+            return rouge_n(candidate, reference, 1)
+        case "clarity" | "relevance":
+            # Order-sensitive overlap: the closest cheap proxy for phrasing.
+            return rouge_l(candidate, reference)
+        case _:
+            # correctness, groundedness and anything else: balanced overlap.
+            return token_f1(candidate, reference)
+
+
+def judge_like_response(prompt: str) -> str | None:
+    """Score a candidate against a reference without a model.
+
+    Deterministic and actually computed — not a canned verdict. Structured
+    answers are compared field by field; prose is compared by word overlap.
+
+    Overlap is a weak stand-in for judgement: it cannot tell a correct
+    paraphrase from a wrong answer, so it under-rates good writing that reaches
+    the same meaning by different words. It is used because the alternative —
+    demanding the candidate match the reference exactly — scored every prose
+    answer zero and made offline generation and question-answering runs look
+    uniformly broken rather than merely ungraded.
     """
     match = _JUDGE_PROMPT.search(prompt)
     if match is None:
         return None
 
-    reference = _as_fields(match.group("reference"))
-    candidate = _as_fields(match.group("candidate"))
-    names = [c.strip() for c in match.group("criteria").split(",") if c.strip()]
+    reference_fields = _as_fields(match.group("reference"))
+    candidate_fields = _as_fields(match.group("candidate"))
+    names = [c.strip() for c in match.group("criteria").split(",") if c.strip()] or ["correctness"]
 
-    if reference and candidate:
-        agreed = sum(1 for k, v in reference.items() if candidate.get(k) == v)
-        score = round(agreed / len(reference), 4) if reference else 0.0
-        reason = f"{agreed} of {len(reference)} reference fields matched exactly."
-    else:
-        # Free text on either side: fall back to exact equality, which is all a
-        # rule-based judge can honestly claim about prose.
-        score = 1.0 if match.group("reference").strip() == match.group("candidate").strip() else 0.0
-        reason = "Compared as opaque text; a rule-based judge cannot assess prose."
+    if reference_fields and candidate_fields:
+        agreed = sum(1 for k, v in reference_fields.items() if candidate_fields.get(k) == v)
+        score = round(agreed / len(reference_fields), 4)
+        return json.dumps(
+            {
+                "criteria": dict.fromkeys(names, score),
+                "reason": f"{agreed} of {len(reference_fields)} reference fields matched exactly.",
+            }
+        )
 
-    return json.dumps({"criteria": dict.fromkeys(names, score), "reason": reason})
+    reference, candidate = match.group("reference").strip(), match.group("candidate").strip()
+    scores = {name: round(_prose_criterion(name, candidate, reference), 4) for name in names}
+    mean = sum(scores.values()) / len(scores)
+    return json.dumps(
+        {
+            "criteria": scores,
+            "reason": (
+                f"Word overlap with the reference averages {mean:.0%}. "
+                "Scored without a model, so wording is measured rather than meaning; "
+                "a correct paraphrase will be under-rated."
+            ),
+        }
+    )
 
 
 def _stable_latency_ms(prompt: str) -> float:
