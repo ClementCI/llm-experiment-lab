@@ -21,7 +21,8 @@ Create experiment → Load dataset → Run N configurations in parallel
 
 ## Screenshots
 
-Every experiment lists its task, status, configuration count and best score.
+Every experiment lists its task, status, configuration count and best score —
+here one benchmark per task type, each comparing two prompt versions.
 
 ![Experiment list](docs/screenshots/experiment-list.png)
 
@@ -34,8 +35,9 @@ answer is wrong.
 ![Experiment detail](docs/screenshots/experiment-detail.png)
 
 Classification adds per-class precision, recall and F1 with a confusion matrix.
-Accuracy says how often a configuration is right; the matrix says which classes
-it confuses.
+Accuracy says how often a configuration is right; the matrix says *which classes
+it confuses*. Below, the tightened prompt gets every case correct, so the whole
+diagonal is green — when it does not, the off-diagonal cells name the mistake.
 
 ![Per-class performance and confusion matrix](docs/screenshots/classification-report.png)
 
