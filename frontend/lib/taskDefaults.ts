@@ -115,8 +115,10 @@ Rules:
     promptV2: `Answer the question using only the numbered context passages.
 
 Rules:
-- Cite every passage you used as [1], [2], and so on.
+- Cite every passage you used by its number in square brackets, written exactly as [1] or [2]. Only that form counts; wording such as 'passage 1' does not.
+- Put the citations inside the answer sentence itself, not on a separate line or in a list.
 - If the context does not contain the answer, say so rather than guessing, and cite nothing.
+- Reply with the answer text only. No JSON, no preamble.
 - Answer in one or two sentences.
 
 {input}`,

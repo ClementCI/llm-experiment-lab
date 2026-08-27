@@ -47,25 +47,48 @@ Candidate answer:
 Score the candidate on these criteria: {criteria}"""
 
 
+# Judge picked when the generator belongs to a different provider.
+CROSS_PROVIDER_JUDGE: dict[ProviderName, str] = {
+    ProviderName.ANTHROPIC: "claude-haiku-4-5",
+    ProviderName.OPENAI: "gpt-4o-mini",
+}
+
+# Fallback when only one provider is configured: candidates within that
+# provider, strongest first. The generator's own model is skipped, because a
+# judge is not allowed to grade the model under test.
+SAME_PROVIDER_JUDGES: dict[ProviderName, tuple[str, ...]] = {
+    ProviderName.ANTHROPIC: ("claude-sonnet-4-6", "claude-opus-5", "claude-haiku-4-5"),
+    ProviderName.OPENAI: ("gpt-4o", "gpt-4.1", "gpt-4o-mini"),
+}
+
+
 def default_judge_for(
-    generator_provider: ProviderName, available: set[ProviderName]
+    generator_provider: ProviderName,
+    generator_model: str,
+    available: set[ProviderName],
 ) -> tuple[ProviderName, str]:
     """Pick a judge that differs from the generator, preferring a different provider.
 
     Evaluator independence matters more than judge capability here: a model
     scoring its own family's output tends to reward its own idiosyncrasies.
+
+    The generator's model is required, not just its provider. Choosing without
+    it used to return a fixed model per provider, which silently equalled the
+    model under test whenever that model happened to be the default — the judge
+    then refused the pairing and every case scored zero.
     """
-    if generator_provider != ProviderName.ANTHROPIC and ProviderName.ANTHROPIC in available:
-        return ProviderName.ANTHROPIC, "claude-haiku-4-5"
-    if generator_provider != ProviderName.OPENAI and ProviderName.OPENAI in available:
-        return ProviderName.OPENAI, "gpt-4o-mini"
-    # Only one provider is configured — fall back to a different model in the
-    # same family so the judge is at least not the model under test.
-    if ProviderName.ANTHROPIC in available:
-        return ProviderName.ANTHROPIC, "claude-haiku-4-5"
-    if ProviderName.OPENAI in available:
-        return ProviderName.OPENAI, "gpt-4o-mini"
-    raise ProviderError("no provider available to act as judge")
+    for provider, model in CROSS_PROVIDER_JUDGE.items():
+        if provider != generator_provider and provider in available:
+            return provider, model
+
+    if generator_provider in available:
+        for model in SAME_PROVIDER_JUDGES.get(generator_provider, ()):
+            if model != generator_model:
+                return generator_provider, model
+
+    raise ProviderError(
+        f"no judge available that differs from {generator_provider}/{generator_model}"
+    )
 
 
 class LLMJudge:

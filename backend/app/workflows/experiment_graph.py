@@ -6,6 +6,7 @@ app/services, so the graph stays a readable description of the pipeline.
 """
 
 import asyncio
+import logging
 import uuid
 from typing import Annotated, Any, TypedDict
 
@@ -14,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.enums import ExperimentStatus, ProviderName, TaskType
-from app.core.exceptions import DatasetValidationError
+from app.core.exceptions import DatasetValidationError, ProviderError
 from app.models.dataset import DatasetItem
 from app.models.experiment import Configuration, Experiment
 from app.models.run import ExperimentRun, Recommendation
@@ -23,6 +24,8 @@ from app.services.experiments.metrics import ConfigurationMetrics, aggregate_con
 from app.services.experiments.recommendation import recommend
 from app.services.experiments.runner import ExperimentRunner
 from app.services.providers.registry import ProviderRegistry
+
+logger = logging.getLogger(__name__)
 
 
 def _merge(left: dict[str, Any] | None, right: dict[str, Any] | None) -> dict[str, Any]:
@@ -139,8 +142,23 @@ class ExperimentWorkflow:
                 else:
                     available = self._available_providers()
                     if available:
-                        provider, model = default_judge_for(configurations[0].provider, available)
-                        judge = (provider.value, model)
+                        try:
+                            provider, model = default_judge_for(
+                                configurations[0].provider,
+                                configurations[0].model,
+                                available,
+                            )
+                            judge = (provider.value, model)
+                        except ProviderError:
+                            # No model available that is not the one under
+                            # test. Run without a judge rather than with one
+                            # that will refuse every case; the deterministic
+                            # evaluator then carries the score.
+                            logger.warning(
+                                "No independent judge available for %s/%s; running without one.",
+                                configurations[0].provider,
+                                configurations[0].model,
+                            )
 
         return {
             "configurations": configurations,

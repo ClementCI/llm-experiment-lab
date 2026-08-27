@@ -198,9 +198,16 @@ TASKS: dict[str, TaskDemo] = {
         prompt_v2=(
             "Answer the question using only the numbered context passages.\n\n"
             "Rules:\n"
-            "- List the number of every passage you used in `citations`.\n"
+            # The bracket form is load-bearing: citations are matched on the
+            # [n] marker, so any other phrasing scores as an uncited answer.
+            "- Cite every passage you used by its number in square brackets, "
+            "written exactly as [1] or [2]. Only that form counts; wording "
+            "such as 'passage 1' does not.\n"
+            "- Put the citations inside the answer sentence itself, not on a "
+            "separate line or in a list.\n"
             "- If the context does not contain the answer, say so rather than "
-            "guessing, and leave `citations` empty.\n"
+            "guessing, and cite nothing.\n"
+            "- Reply with the answer text only. No JSON, no preamble.\n"
             "- Answer in one or two sentences.\n\n"
             "{input}"
         ),

@@ -229,15 +229,16 @@ class ExperimentRunner:
                 criteria=criteria_for(str(task_type)),
             )
         except ProviderError as exc:
-            # A judge outage must not be scored as a generator failure.
-            run.evaluations.append(
-                Evaluation(
-                    evaluator_type=EvaluatorType.LLM_JUDGE,
-                    evaluator_name="llm_judge",
-                    evaluator_model=judge_model,
-                    score=0.0,
-                    criteria={"judge_error": str(exc)[:500]},
-                    reason="judge unavailable",
+            # Record the outage, but *not* as a judge score. Writing 0.0 here
+            # said "this answer is worthless" when the truth was "nobody
+            # graded it" — and because generation and question answering are
+            # headlined by the judge, that zeroed entire experiments whose
+            # answers were fine. Omitting the evaluation lets the primary
+            # metric fall back to the deterministic evaluator.
+            run.failures.append(
+                Failure(
+                    category=FailureCategory.API_ERROR,
+                    detail=f"judge unavailable ({judge_model}): {str(exc)[:500]}",
                 )
             )
             return
