@@ -19,6 +19,32 @@ Create experiment → Load dataset → Run N configurations in parallel
    → Check constraints → Recommend the best valid configuration
 ```
 
+## Screenshots
+
+Every experiment lists its task, status, configuration count and best score.
+
+![Experiment list](docs/screenshots/experiment-list.png)
+
+The detail page leads with the recommendation and the measurements behind it.
+The comparison table names the evaluator that produced each quality score, and
+separates **Errors** (calls that did not complete) from **Flagged** (calls that
+completed but were wrong) — a configuration can be 0% on the first while every
+answer is wrong.
+
+![Experiment detail](docs/screenshots/experiment-detail.png)
+
+Classification adds per-class precision, recall and F1 with a confusion matrix.
+Accuracy says how often a configuration is right; the matrix says which classes
+it confuses.
+
+![Per-class performance and confusion matrix](docs/screenshots/classification-report.png)
+
+The creation form adapts to the task type: choosing one loads that benchmark's
+prompts, sets a realistic quality bar, and restricts the output format — only
+extraction can be scored against JSON.
+
+![New experiment form](docs/screenshots/new-experiment.png)
+
 The recommendation is **deterministic**: constraints filter the candidates and the
 stated priority order ranks the survivors. An LLM never picks the winner.
 
@@ -108,11 +134,11 @@ cd backend && uv sync
 ```
 
 ```bash
-uv run uvicorn app.main:app --reload
+cd backend && uv run uvicorn app.main:app --reload
 ```
 
 ```bash
-uv run pytest
+cd backend && uv run pytest
 ```
 
 The test suite mocks every provider and never touches an external API, so it runs
@@ -179,7 +205,7 @@ Prices come from a **vendored snapshot** of LiteLLM's community-maintained price
 map, refreshed on demand:
 
 ```bash
-uv run python scripts/sync_pricing.py
+cd backend && uv run python scripts/sync_pricing.py
 ```
 
 The snapshot is committed rather than fetched at runtime, so cost calculation is
@@ -221,19 +247,19 @@ the LLM judge is asked about.
 Each ships with its own dataset and a standalone demo script:
 
 ```bash
-uv run python scripts/demo_extraction.py
+cd backend && uv run python scripts/demo_extraction.py
 ```
 
 ```bash
-uv run python scripts/demo_classification.py
+cd backend && uv run python scripts/demo_classification.py
 ```
 
 ```bash
-uv run python scripts/demo_generation.py
+cd backend && uv run python scripts/demo_generation.py
 ```
 
 ```bash
-uv run python scripts/demo_qa.py
+cd backend && uv run python scripts/demo_qa.py
 ```
 
 | Script | Dataset | Headline metric |
@@ -423,8 +449,8 @@ otherwise an unreliable configuration would look flawless.
 ## Testing
 
 ```bash
-uv run pytest              # everything
-uv run pytest tests/unit   # pure logic: metrics, cost, evaluators, ranking
+cd backend && uv run pytest              # everything
+cd backend && uv run pytest tests/unit   # pure logic: metrics, cost, evaluators, ranking
 ```
 
 **No test can reach the network.** An autouse fixture blocks outbound sockets and
@@ -442,7 +468,7 @@ whole graph against fake providers and assert on persisted rows.
 Tests default to in-memory SQLite. Point them at Postgres with:
 
 ```bash
-TEST_DATABASE_URL=postgresql+asyncpg://lab:lab@localhost:5432/llm_experiment_lab uv run pytest -q
+cd backend && TEST_DATABASE_URL=postgresql+asyncpg://lab:lab@localhost:5432/llm_experiment_lab uv run pytest -q
 ```
 
 CI runs the suite **twice, once per engine**. SQLite is what every developer gets

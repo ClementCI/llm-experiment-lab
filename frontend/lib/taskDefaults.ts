@@ -15,6 +15,12 @@ export interface TaskDefault {
   label: string;
   hint: string;
   outputFormat: "text" | "json";
+  /**
+   * Formats this task may use at all. Only extraction can be scored against
+   * JSON; the other evaluators read the model's output as text, so JSON there
+   * would be compared as raw syntax and score near zero however good it is.
+   */
+  allowedFormats: readonly ("text" | "json")[];
   outputSchema: string;
   promptV1: string;
   promptV2: string;
@@ -42,6 +48,7 @@ export const TASK_DEFAULTS: Record<TaskType, TaskDefault> = {
     label: "Structured extraction",
     hint: "Scored on field-level accuracy and schema conformance.",
     outputFormat: "json",
+    allowedFormats: ["json", "text"],
     outputSchema: INVOICE_SCHEMA,
     promptV1: "Extract the invoice details from the following document:\n\n{input}",
     promptV2: `Extract the invoice details from the document below.
@@ -59,6 +66,7 @@ Document:
     label: "Classification",
     hint: "Scored on accuracy, with per-class precision, recall, F1 and a confusion matrix.",
     outputFormat: "text",
+    allowedFormats: ["text"],
     outputSchema: "",
     promptV1:
       "Classify this customer message as one of: CANCELLATION, BILLING, TECHNICAL, SHIPPING, PRAISE.\n\nMessage:\n{input}",
@@ -84,6 +92,7 @@ Message:
     label: "Generation",
     hint: "Headlined by the LLM judge; ROUGE, BLEU and token-F1 reported alongside.",
     outputFormat: "text",
+    allowedFormats: ["text"],
     outputSchema: "",
     promptV1: "Write a short product description.\n\n{input}",
     promptV2: `Write a short product description of two sentences.
@@ -100,6 +109,7 @@ Rules:
     label: "Question answering",
     hint: "Headlined by the LLM judge; groundedness and citation F1 reported alongside.",
     outputFormat: "text",
+    allowedFormats: ["text"],
     outputSchema: "",
     promptV1: "Answer the question using the context.\n\n{input}",
     promptV2: `Answer the question using only the numbered context passages.

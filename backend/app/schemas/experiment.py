@@ -127,6 +127,25 @@ class ExperimentCreate(BaseModel):
             raise ValueError(f"unknown priority axes: {unknown}; allowed: {list(VALID_PRIORITIES)}")
         return value
 
+    @model_validator(mode="after")
+    def output_format_suits_the_task(self) -> "ExperimentCreate":
+        """Only extraction is scored against JSON.
+
+        The other evaluators read the model's output as text — a label, prose,
+        an answer with inline [n] citations. A JSON configuration there would be
+        compared as raw syntax and score near zero however good the answer is,
+        so it is rejected rather than accepted and quietly mis-scored.
+        """
+        if self.task_type is TaskType.EXTRACTION:
+            return self
+        offenders = [c.name for c in self.configurations if c.output_format is OutputFormat.JSON]
+        if offenders:
+            raise ValueError(
+                f"task type '{self.task_type}' is scored on the model's text, so "
+                f"output_format 'json' does not apply; offending configurations: {offenders}"
+            )
+        return self
+
 
 class ExperimentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)

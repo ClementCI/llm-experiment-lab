@@ -96,6 +96,8 @@ export function NewExperimentForm({
     setMinQuality(TASK_DEFAULTS[task].minQuality);
   };
 
+  const allowedFormats = TASK_DEFAULTS[taskType].allowedFormats;
+
   const update = (key: number, patch: Partial<ConfigDraft>) =>
     setConfigs((prev) =>
       prev.map((c) => (c.key === key ? { ...c, ...patch } : c)),
@@ -404,15 +406,30 @@ export function NewExperimentForm({
                 <label>Output format</label>
                 <select
                   value={config.output_format}
+                  // Only extraction is scored against JSON. Offering it
+                  // elsewhere would let you build a configuration whose output
+                  // the evaluator reads as raw text, scoring near zero however
+                  // good the answer is.
+                  disabled={allowedFormats.length === 1}
                   onChange={(e) =>
                     update(config.key, {
                       output_format: e.target.value as "text" | "json",
                     })
                   }
                 >
-                  <option value="json">JSON</option>
-                  <option value="text">Text</option>
+                  {allowedFormats.includes("json") && (
+                    <option value="json">JSON</option>
+                  )}
+                  {allowedFormats.includes("text") && (
+                    <option value="text">Text</option>
+                  )}
                 </select>
+                {allowedFormats.length === 1 && (
+                  <div className="hint">
+                    {TASK_DEFAULTS[taskType].label} is scored on the model&apos;s
+                    text, so JSON does not apply.
+                  </div>
+                )}
               </div>
               {config.provider === "anthropic" ? (
                 <div className="field">

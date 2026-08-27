@@ -222,6 +222,49 @@ class TestConfigurationValidation:
         )
         assert response.status_code == 422
 
+    async def test_json_output_is_rejected_for_non_extraction_tasks(self, client):
+        # Those evaluators read the model's text; a JSON configuration would be
+        # compared as raw syntax and score near zero however good the answer is.
+        dataset_id = await create_dataset(client)
+        response = await client.post(
+            "/experiments",
+            json={
+                "name": "x",
+                "task_type": "classification",
+                "dataset_id": dataset_id,
+                "configurations": [config_payload(output_format="json")],
+            },
+        )
+        assert response.status_code == 422
+        assert "does not apply" in response.text
+
+    async def test_json_output_is_still_allowed_for_extraction(self, client):
+        dataset_id = await create_dataset(client)
+        response = await client.post(
+            "/experiments",
+            json={
+                "name": "x",
+                "task_type": "extraction",
+                "dataset_id": dataset_id,
+                "configurations": [config_payload(output_format="json")],
+            },
+        )
+        assert response.status_code == 201
+
+    async def test_text_output_is_allowed_for_every_task(self, client):
+        dataset_id = await create_dataset(client)
+        for task in ("classification", "generation", "question_answering"):
+            response = await client.post(
+                "/experiments",
+                json={
+                    "name": task,
+                    "task_type": task,
+                    "dataset_id": dataset_id,
+                    "configurations": [config_payload(output_format="text")],
+                },
+            )
+            assert response.status_code == 201, response.text
+
     async def test_valid_effort_is_accepted(self, client):
         dataset_id = await create_dataset(client)
         response = await client.post(
