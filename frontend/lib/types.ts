@@ -57,7 +57,10 @@ export interface ConfigurationMetrics {
   total_cases: number;
   successful_cases: number;
   quality_score: number;
+  /** Calls that did not complete: API error, timeout, unparseable output. */
   failure_rate: number;
+  /** Calls that completed but were flagged by an evaluator. */
+  flagged_rate: number;
   avg_latency_ms: number;
   p50_latency_ms: number;
   p95_latency_ms: number;

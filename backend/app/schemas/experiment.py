@@ -168,7 +168,11 @@ class ConfigurationMetricsOut(BaseModel):
     total_cases: int
     successful_cases: int
     quality_score: float
+    # Calls that did not complete (API error, timeout, unparseable output).
     failure_rate: float
+    # Calls that completed but were flagged by an evaluator. Distinct from
+    # failure_rate: a run can be 0% errors while most answers are wrong.
+    flagged_rate: float = 0.0
     avg_latency_ms: float
     p50_latency_ms: float
     p95_latency_ms: float

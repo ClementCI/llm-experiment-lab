@@ -94,6 +94,11 @@ EXTRACTION_SCHEMA = {
     "additionalProperties": False,
 }
 
+# Only extraction constrains its output. Classification, generation and question
+# answering all produce plain text: a label, prose, and an answer with inline
+# [n] citations respectively. Wrapping those in JSON would add a parsing layer
+# between the model and the metric without changing what is being measured.
+
 
 @dataclass(frozen=True)
 class TaskDemo:
@@ -125,7 +130,7 @@ class TaskDemo:
 
 TASKS: dict[str, TaskDemo] = {
     "extraction": TaskDemo(
-        dataset="invoice_dataset_v1.jsonl",
+        dataset="extraction_invoices_v1.jsonl",
         task_type="extraction",
         description="Extract structured fields from invoices.",
         output_format="json",
@@ -144,7 +149,7 @@ TASKS: dict[str, TaskDemo] = {
         ),
     ),
     "classification": TaskDemo(
-        dataset="support_intent_v1.jsonl",
+        dataset="classification_support_intent_v1.jsonl",
         task_type="classification",
         description="Route customer support messages to a single intent.",
         prompt_v1=(
@@ -170,7 +175,7 @@ TASKS: dict[str, TaskDemo] = {
         constraints={"min_quality": 0.80, "max_cost_per_request": 0.03},
     ),
     "generation": TaskDemo(
-        dataset="product_description_v1.jsonl",
+        dataset="generation_product_copy_v1.jsonl",
         task_type="generation",
         description="Write product copy from a specification.",
         prompt_v1="Write a short product description.\n\n{input}",
@@ -186,16 +191,16 @@ TASKS: dict[str, TaskDemo] = {
         constraints={"min_quality": 0.75, "max_cost_per_request": 0.03},
     ),
     "question_answering": TaskDemo(
-        dataset="policy_qa_v1.jsonl",
+        dataset="question_answering_policy_v1.jsonl",
         task_type="question_answering",
         description="Answer policy questions from a supplied context, with citations.",
         prompt_v1="Answer the question using the context.\n\n{input}",
         prompt_v2=(
             "Answer the question using only the numbered context passages.\n\n"
             "Rules:\n"
-            "- Cite every passage you used as [1], [2], and so on.\n"
+            "- List the number of every passage you used in `citations`.\n"
             "- If the context does not contain the answer, say so rather than "
-            "guessing.\n"
+            "guessing, and leave `citations` empty.\n"
             "- Answer in one or two sentences.\n\n"
             "{input}"
         ),
@@ -313,9 +318,11 @@ async def main(task_name: str | None = None) -> int:
             print(f"Experiment failed: {detail.json().get('error')}")
             return 1
 
+        # Errors and flagged are separate columns on purpose: a configuration
+        # can complete every call and still get most answers wrong.
         header = (
             f"\n{'Configuration':<24} {'Quality':>8} {'Scored by':>22} "
-            f"{'Cost/req':>10} {'p95':>8} {'Fails':>6}"
+            f"{'Cost/req':>10} {'p95':>8} {'Errors':>7} {'Flagged':>8}"
         )
         print(header)
         print("-" * len(header))
@@ -326,8 +333,17 @@ async def main(task_name: str | None = None) -> int:
                 f"{(m.get('primary_evaluator') or '-'):>22} "
                 f"{m['avg_cost_per_request']:>10.5f} "
                 f"{m['p95_latency_ms'] / 1000:>7.2f}s "
-                f"{m['failure_rate']:>5.0%}"
+                f"{m['failure_rate']:>6.0%} "
+                f"{m.get('flagged_rate', 0):>7.0%}"
             )
+        if any(m["failure_categories"] for m in body["metrics"]):
+            print("\nFlagged cases by category")
+            for m in body["metrics"]:
+                if m["failure_categories"]:
+                    breakdown = ", ".join(
+                        f"{k} {v}" for k, v in sorted(m["failure_categories"].items())
+                    )
+                    print(f"  {m['configuration_name']:<24} {breakdown}")
 
         for m in body["metrics"]:
             report = m.get("classification")

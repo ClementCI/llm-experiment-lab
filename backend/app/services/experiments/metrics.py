@@ -18,6 +18,8 @@ class ConfigurationMetrics:
     total_cases: int
     successful_cases: int
     quality_score: float
+    # Fraction of cases whose *call* did not complete: API error, timeout, rate
+    # limit, unparseable output. This is what `max_failure_rate` constrains.
     failure_rate: float
     avg_latency_ms: float
     p50_latency_ms: float
@@ -27,6 +29,11 @@ class ConfigurationMetrics:
     avg_cost_per_request: float
     total_cost: float
     retry_count: int
+    # Fraction of cases that completed but were flagged by an evaluator —
+    # hallucination, wrong label, missing citation, low judge score. A run can
+    # be a perfect 0% on failure_rate while most answers are wrong, so
+    # collapsing the two into one number would be actively misleading.
+    flagged_rate: float = 0.0
     status_counts: dict[str, int] = field(default_factory=dict)
     failure_categories: dict[str, int] = field(default_factory=dict)
     # Which evaluator produced quality_score. Without it a reader cannot tell
@@ -103,6 +110,9 @@ def aggregate_configuration(
 
     failure_categories = Counter(f.category.value for r in runs for f in r.failures)
     classification = _classification_report(runs)
+    # Per case, not per failure: one answer with a hallucination and a bad
+    # citation is one bad answer, not two.
+    flagged = sum(1 for r in runs if r.failures)
 
     return ConfigurationMetrics(
         configuration_id=configuration_id,
@@ -111,6 +121,7 @@ def aggregate_configuration(
         successful_cases=len(successful),
         quality_score=statistics.fmean(scores) if scores else 0.0,
         failure_rate=(total - len(successful)) / total if total else 0.0,
+        flagged_rate=flagged / total if total else 0.0,
         avg_latency_ms=statistics.fmean(latencies) if latencies else 0.0,
         p50_latency_ms=percentile(latencies, 50),
         p95_latency_ms=percentile(latencies, 95),

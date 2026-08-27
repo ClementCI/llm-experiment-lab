@@ -104,10 +104,17 @@ def _expected_answer(expected: object) -> str:
 
 
 def _expected_citations(expected: object) -> list[str] | None:
+    """Which passages the reference answer cites.
+
+    Read from the reference text's own [n] markers, the same way they are read
+    from the model's answer — so reference and candidate are parsed by one rule
+    and a reference that cites nothing still catches a model that cites anyway.
+    """
     if isinstance(expected, dict):
         cites = expected.get("citations")
-        if isinstance(cites, list):
-            return [str(c) for c in cites]
+        return [str(c) for c in cites] if isinstance(cites, list) else None
+    if isinstance(expected, str):
+        return _CITATION.findall(expected)
     return None
 
 

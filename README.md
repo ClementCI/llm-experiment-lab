@@ -251,7 +251,7 @@ demos make twice as many API calls as their item count.
 
 ### `extraction` — pull structured fields out of a document
 
-Dataset: [`invoice_dataset_v1.jsonl`](datasets/invoice_dataset_v1.jsonl), 18 invoices.
+Dataset: [`extraction_invoices_v1.jsonl`](datasets/extraction_invoices_v1.jsonl), 18 invoices.
 
 ```json
 {"input": "ACME Corp\nInvoice No: INV-2024-001\nTotal Due: 1200.00 EUR",
@@ -266,7 +266,7 @@ totals that follow a credit note.
 
 ### `classification` — assign exactly one label
 
-Dataset: [`support_intent_v1.jsonl`](datasets/support_intent_v1.jsonl), 18 support
+Dataset: [`classification_support_intent_v1.jsonl`](datasets/classification_support_intent_v1.jsonl), 18 support
 messages across five intents.
 
 ```json
@@ -290,7 +290,7 @@ delivery, a technical fault phrased as a threat to leave.
 
 ### `generation` — write free-form text
 
-Dataset: [`product_description_v1.jsonl`](datasets/product_description_v1.jsonl),
+Dataset: [`generation_product_copy_v1.jsonl`](datasets/generation_product_copy_v1.jsonl),
 15 product specs with reference copy.
 
 ```json
@@ -307,16 +307,18 @@ wrong language — without waiting on a judge. A low-overlap failure is labelled
 
 ### `question_answering` — answer from a supplied context
 
-Dataset: [`policy_qa_v1.jsonl`](datasets/policy_qa_v1.jsonl), 15 policy questions.
+Dataset: [`question_answering_policy_v1.jsonl`](datasets/question_answering_policy_v1.jsonl), 15 policy questions.
 
 ```json
 {"input": "Context:\n[1] Standard delivery takes 3-5 working days.\n[2] Express arrives next day.\nQuestion: How long is standard delivery?",
- "expected_output": {"answer": "3 to 5 working days.", "citations": ["1"]}}
+ "expected_output": "Standard delivery takes 3 to 5 working days. [1]"}
 ```
 
 The context goes **in the input**, because the prompt template only receives
 `{input}` — a context tucked away in metadata would never reach the model.
-Numbered passages let the model cite them; citations are matched on `[n]` markers.
+The reference answer is **plain text with inline `[n]` markers**, exactly the shape
+the model produces. Expected citations are read from those markers by the same
+rule applied to the model's answer, so both sides are parsed identically.
 
 Scored on answer overlap, **groundedness**, and **citation F1**, headlined by the
 judge. Groundedness asks whether the answer's content words (stopwords excluded)
@@ -334,12 +336,18 @@ behaviour is to say so, and any confident answer is a fabrication.
 Each task type is scored by metrics suited to it, rather than everything falling
 through to exact match — which scores a correct paraphrase as zero.
 
-| Task type | Deterministic evaluator | Primary metric |
-|---|---|---|
-| Extraction | field-level accuracy, JSON validity, schema conformance | deterministic |
-| Classification | accuracy, plus per-class precision/recall/F1 and a confusion matrix | deterministic |
-| Generation | ROUGE-1/2/L, BLEU, token-F1 | **LLM judge** |
-| Question answering | answer token-F1, groundedness, citation F1 | **LLM judge** |
+| Task type | Output | Deterministic evaluator | Primary metric |
+|---|---|---|---|
+| Extraction | JSON + schema | field-level accuracy, JSON validity, schema conformance | deterministic |
+| Classification | plain text | accuracy, plus per-class precision/recall/F1 and a confusion matrix | deterministic |
+| Generation | plain text | ROUGE-1/2/L, BLEU, token-F1 | **LLM judge** |
+| Question answering | plain text | answer token-F1, groundedness, citation F1 | **LLM judge** |
+
+**Only extraction constrains its output.** The other three produce plain text — a
+label, prose, an answer with inline `[n]` citations — and wrapping those in JSON
+would add a parsing layer between the model and the metric without changing what
+is measured. Selecting a task type in the UI sets the matching prompts, output
+format and quality bar automatically.
 
 **Generation and QA are headlined by the judge on purpose.** Lexical overlap
 cannot tell a correct paraphrase from a wrong answer, so letting it decide those

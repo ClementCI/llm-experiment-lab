@@ -168,6 +168,53 @@ class TestCitations:
         assert citation_score("A plain answer [3].", [])[0] == 0.0
 
 
+class TestPlainTextReferences:
+    """Everything except extraction is plain text, references included.
+
+    Expected citations are read from the reference's own [n] markers, by the
+    same rule used on the model's answer.
+    """
+
+    CONTEXT = "Standard delivery takes 3-5 working days."
+    ITEM_INPUT = f"Context:\n[1] {CONTEXT}\nQuestion: How long is standard delivery?"
+
+    def test_matching_citations_score_one(self):
+        result = qa_correctness(
+            "Standard delivery takes 3 to 5 working days. [1]",
+            "Standard delivery takes 3 to 5 working days. [1]",
+            self.ITEM_INPUT,
+        )
+        assert result.criteria["citation_f1"] == 1.0
+        assert not any(f[0] is FailureCategory.WRONG_CITATION for f in result.failures)
+
+    def test_uncited_answer_is_flagged(self):
+        result = qa_correctness(
+            "Standard delivery takes 3 to 5 working days.",
+            "Standard delivery takes 3 to 5 working days. [1]",
+            self.ITEM_INPUT,
+        )
+        assert result.criteria["citations_missing"] == ["1"]
+
+    def test_citing_a_reference_that_cites_nothing_is_wrong(self):
+        # The unanswerable case: the reference cites nothing, so any citation
+        # is fabricated support.
+        result = qa_correctness(
+            "The context does not say. [1]",
+            "The context does not say.",
+            self.ITEM_INPUT,
+        )
+        assert result.criteria["citation_f1"] == 0.0
+        assert result.criteria["citations_unexpected"] == ["1"]
+
+    def test_plain_reference_still_scores_answer_overlap(self):
+        result = qa_correctness(
+            "Standard delivery takes 3 to 5 working days. [1]",
+            "Standard delivery takes 3 to 5 working days. [1]",
+            self.ITEM_INPUT,
+        )
+        assert result.score == 1.0
+
+
 class TestQaCorrectness:
     CONTEXT = "The Eiffel Tower was completed in 1889 and stands 330 metres tall."
     ITEM_INPUT = f"Context: {CONTEXT}\nQuestion: When was it completed?"

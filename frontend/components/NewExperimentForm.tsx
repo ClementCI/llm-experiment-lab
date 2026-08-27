@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
+import { TASK_DEFAULTS } from "@/lib/taskDefaults";
 import type { DatasetSummary, ProviderName, TaskType } from "@/lib/types";
 
 const ANTHROPIC_MODELS = [
@@ -14,8 +15,7 @@ const ANTHROPIC_MODELS = [
 const OPENAI_MODELS = ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"];
 const EFFORT_LEVELS = ["", "low", "medium", "high", "xhigh", "max"];
 
-const DEFAULT_TEMPLATE =
-  "Extract the invoice details from the following document:\n\n{input}";
+const DEFAULT_TASK: TaskType = "extraction";
 
 interface ConfigDraft {
   key: number;
@@ -31,39 +31,34 @@ interface ConfigDraft {
   effort: string;
 }
 
-// Matches DEFAULT_TEMPLATE, which extracts invoices. Prefilled because JSON
-// mode without a schema is the weak version: the model is asked for JSON rather
-// than constrained to it, and no field is guaranteed to exist.
-const DEFAULT_SCHEMA = JSON.stringify(
-  {
-    type: "object",
-    properties: {
-      invoice_number: { type: "string" },
-      total: { type: "number" },
-      currency: { type: "string" },
-    },
-    required: ["invoice_number", "total", "currency"],
-    additionalProperties: false,
-  },
-  null,
-  2,
-);
-
 let nextKey = 2;
 
-const blankConfig = (index: number): ConfigDraft => ({
-  key: nextKey++,
-  name: `config-${index}`,
-  provider: "openai",
-  model: OPENAI_MODELS[0],
-  prompt_version: `v${index}`,
-  system_prompt: "",
-  prompt_template: DEFAULT_TEMPLATE,
-  output_format: "json",
-  output_schema: DEFAULT_SCHEMA,
-  temperature: "0",
-  effort: "",
-});
+/** A config seeded from the task's defaults, using its v1 or v2 prompt. */
+const configForTask = (
+  task: TaskType,
+  index: number,
+  variant: "v1" | "v2",
+): ConfigDraft => {
+  const defaults = TASK_DEFAULTS[task];
+  return {
+    key: nextKey++,
+    name: variant === "v1" ? "baseline" : "variant",
+    provider: "openai",
+    model: OPENAI_MODELS[0],
+    prompt_version: variant,
+    system_prompt: "",
+    prompt_template: variant === "v1" ? defaults.promptV1 : defaults.promptV2,
+    output_format: defaults.outputFormat,
+    output_schema: defaults.outputSchema,
+    temperature: "0",
+    effort: "",
+  };
+};
+
+const startingConfigs = (task: TaskType): ConfigDraft[] => [
+  configForTask(task, 1, "v1"),
+  configForTask(task, 2, "v2"),
+];
 
 export function NewExperimentForm({
   datasets,
@@ -76,18 +71,30 @@ export function NewExperimentForm({
 
   const [name, setName] = useState("Invoice Extraction Benchmark");
   const [description, setDescription] = useState("");
-  const [taskType, setTaskType] = useState<TaskType>("extraction");
+  const [taskType, setTaskType] = useState<TaskType>(DEFAULT_TASK);
   const [datasetId, setDatasetId] = useState(datasets[0]?.id ?? "");
 
-  const [minQuality, setMinQuality] = useState("0.95");
+  const [minQuality, setMinQuality] = useState(TASK_DEFAULTS[DEFAULT_TASK].minQuality);
   const [maxCost, setMaxCost] = useState("0.03");
-  const [maxLatency, setMaxLatency] = useState("5");
+  const [maxLatency, setMaxLatency] = useState("10");
   const [priority, setPriority] = useState("quality,cost,latency");
 
-  const [configs, setConfigs] = useState<ConfigDraft[]>([
-    { ...blankConfig(1), key: 0, name: "baseline", prompt_version: "v1" },
-    { ...blankConfig(2), key: 1, name: "variant", prompt_version: "v2" },
-  ]);
+  const [configs, setConfigs] = useState<ConfigDraft[]>(startingConfigs(DEFAULT_TASK));
+
+  /**
+   * Reseed the configurations when the task changes.
+   *
+   * Each task needs a different prompt and output format, so keeping an invoice
+   * extraction prompt after switching to classification would leave a form that
+   * looks configured but cannot work. The quality bar moves too: 95% is
+   * reasonable for schema-constrained extraction and unrealistic for judged
+   * open-ended text.
+   */
+  const changeTaskType = (task: TaskType) => {
+    setTaskType(task);
+    setConfigs(startingConfigs(task));
+    setMinQuality(TASK_DEFAULTS[task].minQuality);
+  };
 
   const update = (key: number, patch: Partial<ConfigDraft>) =>
     setConfigs((prev) =>
@@ -214,13 +221,18 @@ export function NewExperimentForm({
             <select
               id="task-type"
               value={taskType}
-              onChange={(e) => setTaskType(e.target.value as TaskType)}
+              onChange={(e) => changeTaskType(e.target.value as TaskType)}
             >
-              <option value="extraction">Structured extraction</option>
-              <option value="classification">Classification</option>
-              <option value="generation">Generation</option>
-              <option value="question_answering">Question answering</option>
+              {(Object.keys(TASK_DEFAULTS) as TaskType[]).map((task) => (
+                <option key={task} value={task}>
+                  {TASK_DEFAULTS[task].label}
+                </option>
+              ))}
             </select>
+            <div className="hint">
+              {TASK_DEFAULTS[taskType].hint} Changing this replaces the prompts
+              and output settings below.
+            </div>
           </div>
           <div className="field">
             <label htmlFor="dataset">Dataset</label>
@@ -303,7 +315,10 @@ export function NewExperimentForm({
             type="button"
             className="btn small"
             onClick={() =>
-              setConfigs((prev) => [...prev, blankConfig(prev.length + 1)])
+              setConfigs((prev) => [
+                ...prev,
+                configForTask(taskType, prev.length + 1, "v1"),
+              ])
             }
           >
             Add configuration

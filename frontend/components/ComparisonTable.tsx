@@ -32,7 +32,12 @@ export function ComparisonTable({
             <th>Cost / req</th>
             <th>p50</th>
             <th>p95</th>
-            <th>Failures</th>
+            <th title="Calls that did not complete: API error, timeout, unparseable output">
+              Errors
+            </th>
+            <th title="Calls that completed but were flagged by an evaluator">
+              Flagged
+            </th>
             <th>Tokens</th>
             <th>Constraints</th>
           </tr>
@@ -78,6 +83,13 @@ export function ComparisonTable({
                 <td className="num">
                   {m.failure_rate > 0 ? (
                     <span className="tag-bad">{pct(m.failure_rate)}</span>
+                  ) : (
+                    pct(0)
+                  )}
+                </td>
+                <td className="num">
+                  {m.flagged_rate > 0 ? (
+                    <span className="tag-bad">{pct(m.flagged_rate)}</span>
                   ) : (
                     pct(0)
                   )}
