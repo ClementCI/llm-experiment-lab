@@ -1,17 +1,13 @@
 # LLM Experiment Lab
 
-A production-oriented experimentation platform for benchmarking and optimizing LLM
+## Description
+
+A production-oriented experimentation platform for benchmarking and selecting LLM
 applications across models, prompts, providers, quality, cost, and latency.
 
 Instead of manually testing prompts and models, you define an LLM task, provide an
 evaluation dataset and business constraints, and the platform determines which
 configuration gives the best trade-off — and shows the measurements that prove it.
-
-> **Status: MVP.** The core experiment pipeline works end to end. Auto-optimization,
-> adversarial test generation, and caching are deliberately out of scope for this
-> iteration (see [Roadmap](#roadmap)).
-
-## What it does
 
 ```
 Create experiment → Load dataset → Run N configurations in parallel
@@ -78,10 +74,10 @@ graph reads as a description of the pipeline rather than a container for logic.
 | Providers | `app/services/providers/` | Vendor-agnostic LLM adapters |
 | Persistence | `app/models/` | SQLAlchemy ORM |
 
-## Quick start
+## Quick Start
 
 ```bash
-cp .env.example .env   # then set ANTHROPIC_API_KEY
+cp .env.example .env   # then set OPENAI_API_KEY
 ```
 
 ```bash
@@ -93,19 +89,6 @@ That builds both images, starts Postgres, applies migrations, and serves the UI 
 Compose reads `.env` from the repo root, so `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`
 are picked up automatically. `DATABASE_URL` in `.env` is ignored here — compose
 sets it to the Postgres service explicitly.
-
-The frontend needs **two** API addresses, because it fetches from two places:
-
-| Variable | Used by | Value under compose |
-|---|---|---|
-| `NEXT_PUBLIC_API_URL` | the browser | `http://localhost:8000` |
-| `INTERNAL_API_URL` | Server Components | `http://backend:8000` |
-
-Server Components run inside the frontend container, where `localhost` is that
-container rather than the backend. The browser is not on the compose network and
-can only use the published host port. Compose sets both; outside Docker
-`INTERNAL_API_URL` is unset and both contexts share one address. Deploying the
-two services separately means setting both.
 
 The app starts **empty**. To populate it, run one of the four demos — each
 creates its dataset, runs two prompt versions, and prints the comparison and
@@ -129,36 +112,31 @@ To stop, and to discard the Postgres volume:
 docker compose down -v
 ```
 
-## Local development
+## Local Development
+
+### Backend
 
 ```bash
-cd backend && uv sync
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload
 ```
-
-```bash
-cd backend && uv run uvicorn app.main:app --reload
-```
-
-```bash
-cd backend && uv run pytest
-```
-
-The test suite mocks every provider and never touches an external API, so it runs
-offline and in CI without keys.
 
 ### Frontend
 
 ```bash
-cd frontend && npm install && npm run dev
+cd frontend
+npm install
+npm run dev
 ```
 
 Four screens, wired to the API: experiment list (with best score), experiment
 creation, experiment detail (metrics, comparison, recommendation, failure
 analysis), and dataset upload. A running experiment polls until it settles.
 
-The configuration form adapts to the selected provider — Anthropic shows
-`effort`, OpenAI shows `temperature` — so the payload can never carry a knob the
-backend will reject.
+The configuration form adapts to the selected provider — OpenAI shows
+`temperature`, Anthropic shows `effort` — so the payload can never carry a knob
+the backend will reject.
 
 ### Running without provider keys
 
@@ -166,11 +144,9 @@ backend will reject.
 configured, so a fresh clone can run the whole pipeline immediately:
 
 ```bash
-cd backend && DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run alembic upgrade head
-```
-
-```bash
-cd backend && DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run python scripts/seed_demo.py
+cd backend
+DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run alembic upgrade head
+DATABASE_URL=sqlite+aiosqlite:///./dev.db uv run python scripts/seed_demo.py
 ```
 
 The mock is not a stub replaying canned answers — it is a deliberately naive
@@ -186,7 +162,7 @@ LLM actually beat a regex?" is a fair question for an extraction task, and it
 costs nothing to answer — the mock reports `$0` per request because it genuinely
 has no API cost.
 
-## Provider abstraction
+## Provider Abstraction
 
 Everything above the provider layer talks to one interface:
 
@@ -207,7 +183,8 @@ Prices come from a **vendored snapshot** of LiteLLM's community-maintained price
 map, refreshed on demand:
 
 ```bash
-cd backend && uv run python scripts/sync_pricing.py
+cd backend
+uv run python scripts/sync_pricing.py
 ```
 
 The snapshot is committed rather than fetched at runtime, so cost calculation is
@@ -240,7 +217,7 @@ Because a silently-ignored knob would make two configurations look identical and
 quietly invalidate a comparison, configuration validation **rejects** a knob the
 target provider does not support rather than dropping it.
 
-## Task types
+## Task Types
 
 An experiment's task type is **not a label** — it selects the evaluators, decides
 which metric headlines the result, validates the dataset shape, and chooses what
@@ -249,19 +226,23 @@ the LLM judge is asked about.
 Each ships with its own dataset and a standalone demo script:
 
 ```bash
-cd backend && uv run python scripts/demo_extraction.py
+cd backend
+uv run python scripts/demo_extraction.py
 ```
 
 ```bash
-cd backend && uv run python scripts/demo_classification.py
+cd backend
+uv run python scripts/demo_classification.py
 ```
 
 ```bash
-cd backend && uv run python scripts/demo_generation.py
+cd backend
+uv run python scripts/demo_generation.py
 ```
 
 ```bash
-cd backend && uv run python scripts/demo_qa.py
+cd backend
+uv run python scripts/demo_qa.py
 ```
 
 | Script | Dataset | Headline metric |
@@ -416,7 +397,7 @@ records the provider, model, prompt version, generation parameters, dataset item
 evaluator, evaluator version, token counts, cost, latency, retry count, and
 timestamp — enough to reconstruct exactly how any number was produced.
 
-## Error handling
+## Error Handling
 
 Failures are recorded, never hidden. Runs terminate in one of:
 
@@ -451,8 +432,9 @@ otherwise an unreliable configuration would look flawless.
 ## Testing
 
 ```bash
-cd backend && uv run pytest              # everything
-cd backend && uv run pytest tests/unit   # pure logic: metrics, cost, evaluators, ranking
+cd backend
+uv run pytest              # everything
+uv run pytest tests/unit   # pure logic: metrics, cost, evaluators, ranking
 ```
 
 **No test can reach the network.** An autouse fixture blocks outbound sockets and
@@ -470,7 +452,9 @@ whole graph against fake providers and assert on persisted rows.
 Tests default to in-memory SQLite. Point them at Postgres with:
 
 ```bash
-cd backend && TEST_DATABASE_URL=postgresql+asyncpg://lab:lab@localhost:5432/llm_experiment_lab uv run pytest -q
+cd backend
+export TEST_DATABASE_URL=postgresql+asyncpg://lab:lab@localhost:5432/llm_experiment_lab
+uv run pytest -q
 ```
 
 CI runs the suite **twice, once per engine**. SQLite is what every developer gets
@@ -483,50 +467,18 @@ recreate every table, and `DATABASE_URL` routinely points at a real development
 database. A safety rail additionally refuses any non-local host, because a typo
 there is unrecoverable.
 
-## Roadmap
+## Future Directions
 
-**Next — evaluation gaps that remain.**
-
-- **Semantic similarity via embeddings.** The judge covers semantics today;
-  embedding cosine would add a cheap deterministic signal that recognises a
-  paraphrase, which no lexical metric can. Deferred because Anthropic has no
-  embeddings endpoint, so it would be OpenAI-only and would put a network call
-  inside an evaluator.
-- **Cost accounting for judge calls.** They are recorded per evaluation but not
-  added to a run's cost, so a cheap generator paired with an expensive judge
-  under-reports. On one measured run the judge cost roughly 40x the generation.
-- **Corpus-level BLEU.** Sentence BLEU averaged across a dataset is what is
-  reported; that is a different statistic from corpus BLEU and will not match
-  tools that quote it.
-- **Entailment-based groundedness.** The lexical measure penalises a correct
-  heavy paraphrase; a natural-language-inference check would not.
-
-**Next — more providers, including local models.** The provider abstraction exists
-precisely so this is additive, and it is the most direct way to prove that claim:
-
-- **Google Gemini** and **Groq** as native adapters.
-- **Local inference** via **Ollama**, **vLLM**, **LM Studio**, or **llama.cpp**.
-  These mostly expose OpenAI-compatible endpoints, so the work is largely making
-  `base_url` configurable on `OpenAIProvider` and registering the endpoint as a
-  distinct provider — not writing a new adapter per runtime.
-- **Any OpenAI-compatible gateway** (OpenRouter, Together, Fireworks, Azure
-  OpenAI) falls out of the same change.
-
-Local models are a genuinely interesting case for this platform rather than just
-another integration. Their marginal API cost is zero, which makes the quality/cost
-axis behave differently: a self-hosted 8B model that scores 91% at no per-request
-cost may beat a hosted model at 96% once a cost constraint is real. Benchmarking
-that trade-off honestly — against the same dataset, evaluators, and constraints —
-is exactly the question the lab is built to answer. It also needs care: `$0` per
-request is not free, so cost accounting should eventually model amortised compute
-rather than reporting zero.
-
-**Phase 2** — adversarial test generation, LLM failure clustering, prompt-version
-management, response caching, Pareto frontier visualization, provider fallback.
-
-**Phase 3** — auto-optimization agent (propose prompt → evaluate → accept/reject with
-regression guards), model routing, CI integration that fails a build on quality
-regression.
+- **Semantic similarity via embeddings:** Recognise valid paraphrases with a
+  deterministic semantic signal rather than relying only on shared words.
+- **Local inference via Ollama or vLLM:** Benchmark self-hosted models alongside
+  hosted providers while accounting for their real infrastructure cost.
+- **Optimisation agent:** Propose and evaluate prompt changes, accepting only
+  improvements that pass regression guards.
+- **Automatic dataset creation:** Generate evaluation examples automatically to
+  expand coverage and expose weaknesses.
+- **Pareto frontier visualisation:** Show the best quality, cost, and latency
+  trade-offs instead of reducing every comparison to a single winner.
 
 ## License
 
