@@ -3,6 +3,12 @@ name = "llm-experiment-lab"
 version = "0.1.0"
 description = "Experimentation platform for benchmarking and optimizing LLM applications"
 requires-python = ">=3.12"
+# SPDX expression only. Pointing license-files at ../LICENSE would escape this
+# project root, and the backend Docker build context is ./backend, so that path
+# does not exist inside the image. The licence itself lives at the repository
+# root, which is where GitHub and humans look for it.
+license = "MIT"
+authors = [{ name = "Clément Corbeau--Izorche" }]
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",

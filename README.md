@@ -528,4 +528,6 @@ regression.
 
 ## License
 
-MIT
+[MIT](LICENSE) — Copyright (c) 2026 Clément Corbeau--Izorche.
+
+Use it, change it, ship it commercially; just keep the copyright notice.

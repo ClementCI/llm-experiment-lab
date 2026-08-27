@@ -22,6 +22,3 @@ out/
 next-env.d.ts
 *.tsbuildinfo
 .DS_Store
-
-# Local editor/agent tooling, not project configuration.
-.claude/

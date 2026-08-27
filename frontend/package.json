@@ -2,6 +2,8 @@
   "name": "llm-experiment-lab-frontend",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "author": "Clément Corbeau--Izorche",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
