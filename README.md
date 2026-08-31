@@ -2,8 +2,7 @@
 
 ## Description
 
-A production-oriented experimentation platform for benchmarking and selecting LLM
-applications across models, prompts, providers, quality, cost, and latency.
+A production‑grade platform for benchmarking and selecting LLM configurations across models, prompts, and providers, evaluated on quality, cost, and latency.
 
 Instead of manually testing prompts and models, you define an LLM task, provide an
 evaluation dataset and business constraints, and the platform determines which
